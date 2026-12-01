@@ -1,4 +1,4 @@
-"""The GDO AI-era capability framework in the portal: band readiness, capability cycles, Tier 1,
+"""The GDO capability framework in the portal: band readiness, capability cycles, Tier 1,
 the Tier 2 structured interview, assessor confirmation, double-scoring and the team views.
 
 A person is READY for a band only when (deck slide 34):
@@ -22,6 +22,7 @@ import json
 import random
 from dataclasses import asdict, dataclass, field
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Literal
 
 from domain import governance
@@ -306,7 +307,123 @@ def build_paper(cycle_id: str, framework_id: str, band_id: str) -> dict:
     seeded_mod = agent_modules.seeded_error()
     rows, key = seeded_mod.build_pack(band_id, _seed_for(cycle_id))
     pack_id = store.save_pack(band_id=band_id, seed=_seed_for(cycle_id), rows=rows, key=key)
-    return {"items": chosen, "pack_id": pack_id, "needs_items": needs, "seeded_covers": sorted(map(list, seeded))}
+    return {"items": chosen, "pack_id": pack_id, "needs_items": needs, "seeded_covers": sorted(map(list, seeded)),
+            "tasks": pick_work_tasks(cycle_id, framework_id, band_id)}
+
+
+# ---------------------------------------------------------------------------
+# Work tasks (Tier 1, Part C): a communication task and a coding task, auto-assigned by the
+# expected level of C10 and C2 at the target grade, scored by Agent 4 against the level anchors.
+# ---------------------------------------------------------------------------
+
+WORK_TASKS_PATH = Path(__file__).resolve().parents[2] / "data" / "capability" / "work_tasks.json"
+WORK_KINDS = (("communication", "C10", "H1"), ("coding", "C2", "H2"))
+MAX_WORK_CHARS = 8000
+
+
+def work_task_bank() -> list[dict]:
+    try:
+        return json.loads(WORK_TASKS_PATH.read_text(encoding="utf-8")).get("tasks") or []
+    except (OSError, ValueError):
+        return []
+
+
+def pick_work_tasks(cycle_id: str, framework_id: str, band_id: str) -> list[dict]:
+    """One task per kind whose level range covers the expected level; deterministic per cycle."""
+    expect = store.expectations(framework_id, band_id)
+    bank = work_task_bank()
+    rng = random.Random(f"work:{cycle_id}")
+    picked = []
+    for kind, comp_id, code in WORK_KINDS:
+        exp = expect.get(comp_id)
+        if not exp:
+            continue
+        level = exp["expected_level"]
+        fits = sorted((t for t in bank if t.get("kind") == kind and t.get("comp_id") == comp_id
+                       and t.get("min_level", 0) <= level <= t.get("max_level", 7)), key=lambda t: t["task_id"])
+        if not fits:
+            continue
+        task = dict(rng.choice(fits))
+        anchors = store.anchors(framework_id, comp_id)
+        task.update(skill_code=code, expected_level=level, depth=exp["depth"],
+                    anchor=(anchors.get(level) or {}).get("hard", ""))
+        picked.append(task)
+    return picked
+
+
+def work_score(average: float | None) -> int | None:
+    """Rubric average (1-5, 3 = the expected level) to a 1-3-5 band-relative skill score."""
+    if average is None:
+        return None
+    for limit, score in ((1.75, 1), (2.5, 2), (3.5, 3), (4.25, 4)):
+        if average < limit:
+            return score
+    return 5
+
+
+def _anchor_text(framework_id: str, comp_id: str, level: int) -> str:
+    anchors = store.anchors(framework_id, comp_id)
+    lines = []
+    for lv, label in ((level, "expected, score 3"), (level - 1, "one below, score 1-2"), (level + 1, "one above, score 5")):
+        if (anchors.get(lv) or {}).get("hard"):
+            lines.append(f"L{lv} ({label}): {anchors[lv]['hard']}")
+    return "\n".join(lines)
+
+
+def _clean_work(text: str) -> str:
+    """Keeps indentation and line breaks (code), drops control characters, caps the length."""
+    text = str(text or "").replace("\r\n", "\n")
+    return "".join(ch for ch in text if ch in "\n\t" or ch >= " ")[:MAX_WORK_CHARS].strip("\n")
+
+
+def _review_work(task: dict, text: str, language: str, framework_id: str) -> dict:
+    anchors = _anchor_text(framework_id, task["comp_id"], task["expected_level"])
+    try:
+        if task["kind"] == "coding":
+            challenge = {"title": task["title"], "prompt": task["prompt"], "language": language,
+                         "rubric": f"{task.get('rubric', '')}\nLevel anchors (score 3 = meets the expected level):\n{anchors}"[:3000],
+                         "starter_code": task.get("starter_code") or "", "difficulty": f"L{task['expected_level']}"}
+            return api_client.backend_code_review(challenge, text, language) or {}
+        return api_client.backend_written_review({"title": task["title"], "prompt": task["prompt"],
+                                                  "rubric": task.get("rubric", ""), "anchors": anchors}, text) or {}
+    except BackendAPIError:
+        return {"generated_by": "unavailable", "summary": "The AI reviewer is unavailable; the assessor scores this work."}
+
+
+def score_work(cycle_id: str, framework_id: str, tasks: list[dict], work: dict) -> dict:
+    """Reviews every assigned task (in parallel) and stores its score: 'auto' when the competency is
+    AUTOMATED at the target grade, otherwise an 'ai_draft' the assessor confirms. Unanswered = 1."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    jobs = {}
+    for task in tasks:
+        answer = work.get(task["task_id"]) or {}
+        text = _clean_work(answer.get("text"))
+        language = answer.get("language") if answer.get("language") in (task.get("languages") or []) else \
+            ((task.get("languages") or ["python"])[0] if task["kind"] == "coding" else "")
+        jobs[task["task_id"]] = (task, text, language)
+    results: dict[str, dict] = {}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = {tid: pool.submit(_review_work, task, text, lang, framework_id)
+                   for tid, (task, text, lang) in jobs.items() if text}
+        for tid, future in futures.items():
+            results[tid] = future.result()
+    out = {}
+    for tid, (task, text, language) in jobs.items():
+        review = results.get(tid) or {"generated_by": "static", "average": 1.0, "summary": "Not attempted."}
+        score = work_score(review.get("average")) if review.get("generated_by") in ("agent", "static") else None
+        source = "auto" if task["depth"] == "AUTOMATED" else "ai_draft"
+        if score is not None:
+            store.add_score(cycle_id, task["comp_id"], task["skill_code"], score, source, scored_by="work_task",
+                            rationale=f"Work task {task['task_id']} ({task['title']}): {sanitise_text(review.get('summary'), 300)}",
+                            evidence_refs=[{"kind": "work_task", "task_id": tid, "average": review.get("average"),
+                                            "verdict": review.get("verdict")}])
+        out[tid] = {"task_id": tid, "kind": task["kind"], "comp_id": task["comp_id"], "skill_code": task["skill_code"],
+                    "title": task["title"], "expected_level": task["expected_level"], "language": language, "text": text,
+                    "score": score, "source": source if score is not None else None,
+                    "review": {k: review.get(k) for k in ("generated_by", "scores", "average", "verdict", "summary",
+                                                          "strengths", "issues", "flags")}}
+    return out
 
 
 def start_cycle(*, user_id: str, target_band: str | None, assessor_id: str | None, user: dict) -> str:
@@ -398,8 +515,10 @@ def tier1_paper(cycle_id: str, user: dict) -> dict:
                           "options": [item["option_a"], item["option_b"], item["option_c"], item["option_d"]]})
     pack = store.get_pack(paper["pack_id"]) if paper.get("pack_id") else None
     seeded_mod = agent_modules.seeded_error()
+    tasks = [{k: t.get(k) for k in ("task_id", "kind", "comp_id", "skill_code", "title", "prompt", "languages", "starter_code",
+                                    "expected_level", "anchor")} for t in paper.get("tasks") or []]
     return {"cycle": cycle, "questions": questions, "pack_rows": pack["rows"] if pack else [],
-            "pack_columns": seeded_mod.COLUMNS, "flag_choices": seeded_mod.FLAG_CHOICES}
+            "pack_columns": seeded_mod.COLUMNS, "flag_choices": seeded_mod.FLAG_CHOICES, "tasks": tasks}
 
 
 def _item_credit(item: dict, answer: str | None) -> float:
@@ -414,7 +533,8 @@ def _item_credit(item: dict, answer: str | None) -> float:
     return 1.0 if answer and answer == (item.get("correct_option") or "").upper() else 0.0
 
 
-def submit_tier1(cycle_id: str, answers: dict[str, str], flags: list[dict], user: dict, integrity: dict | None = None) -> dict:
+def submit_tier1(cycle_id: str, answers: dict[str, str], flags: list[dict], user: dict, integrity: dict | None = None,
+                 work: dict | None = None) -> dict:
     cycle = _cycle(cycle_id)
     if user["id"] != cycle["user_id"]:
         raise PermissionError("Access restricted")
@@ -460,6 +580,9 @@ def submit_tier1(cycle_id: str, answers: dict[str, str], flags: list[dict], user
                                           f"{attempt['false_flags']} false flag(s)",
                                 evidence_refs=[{"kind": "attempt", "pack_id": pack["pack_id"], **attempt}])
                 summary[f"{comp_id}/{code}"] = {"seeded": attempt}
+    # Part C after the items: a work sample is stronger evidence, so its score is the newer row.
+    work_results = score_work(cycle_id, fw["framework_id"], [t for t in paper.get("tasks") or [] if t.get("comp_id") in expect],
+                              work or {})
     policy_pct = 100 * sum(policy) / len(policy) if policy else 0.0
     sjt_pct = 100 * sum(c3_sjt) / len(c3_sjt) if c3_sjt else 0.0
     gate_cut = cut.get("gate") or {"policy_pct": 80, "sjt_pct": 70}
@@ -472,7 +595,10 @@ def submit_tier1(cycle_id: str, answers: dict[str, str], flags: list[dict], user
     tier1 = json.loads(cycle.get("tier1_json") or "{}")
     tier1["result"] = {"groups": summary, "gate": {"policy_pct": round(policy_pct, 1), "sjt_pct": round(sjt_pct, 1), "passed": passed},
                        "integrity": {k: int(v) for k, v in (integrity or {}).items() if str(v).isdigit()},
-                       "answered": sum(1 for v in answers.values() if v)}
+                       "answered": sum(1 for v in answers.values() if v),
+                       "work": {tid: {k: w[k] for k in ("title", "kind", "comp_id", "skill_code", "score")}
+                                for tid, w in work_results.items()}}
+    tier1["work"] = work_results
     if not store.update_cycle(cycle_id, expect_status="tier1", status="tier2", tier1_json=json.dumps(tier1)):
         raise CapabilityError("CAP_TIER1_TWICE", "Your answers were already submitted.", 409)
     governance.record_audit(user["id"], user["role"], "cap_tier1_submitted", f"/cap/cycles/{cycle_id}/tier1",
@@ -675,8 +801,9 @@ def confirm_view(cycle_id: str, user: dict) -> dict:
                       "anchors": [(lv, all_anchors.get(lv)) for lv in (level - 1, level, level + 1)],
                       "interview": ivs.get(comp["comp_id"]), "skills": skills,
                       "double": exp["depth"] in ("DEEP", "AI_INTERVIEW") and double_score_selected(cycle_id, comp["comp_id"], pct)})
+    work = (json.loads(cycle.get("tier1_json") or "{}") or {}).get("work") or {}
     return {"cycle": cycle, "comps": comps, "readiness": band_readiness(cycle_id), "gate": store.get_gate(cycle_id),
-            "attempt": store.get_attempt(cycle_id), "framework": fw}
+            "attempt": store.get_attempt(cycle_id), "framework": fw, "work": list(work.values())}
 
 
 def confirm_scores(cycle_id: str, form: dict, user: dict) -> int:
@@ -739,20 +866,15 @@ def second_score(cycle_id: str, comp_id: str, form: dict, user: dict) -> int:
     return written
 
 
-def _course_for(comp_name: str) -> dict | None:
-    words = {w for w in comp_name.lower().replace("&", " ").split() if len(w) > 3}
-    c = store.conn()
+def _course_for(comp_id: str, expected_level: int) -> dict | None:
+    """The capability catalogue course that builds this competency to the expected level."""
+    from services import capability_training
+
     try:
-        rows = c.execute("SELECT course_id, course_title FROM training_catalogue").fetchall()
-    except Exception:  # noqa: BLE001 -- no catalogue in a bare database
+        course = capability_training.course_for(comp_id, expected_level)
+    except Exception:  # noqa: BLE001 -- a bare database without the catalogue: the action is practice
         return None
-    finally:
-        c.close()
-    for row in rows:
-        title = (row[1] or "").lower()
-        if words and sum(1 for w in words if w in title) >= 2:
-            return {"course_id": row[0], "title": row[1]}
-    return None
+    return {"course_id": course["course_id"], "title": course["title"]} if course else None
 
 
 def decide_cycle(cycle_id: str, user: dict, today: date | None = None) -> Readiness:
@@ -774,7 +896,7 @@ def decide_cycle(cycle_id: str, user: dict, today: date | None = None) -> Readin
     names = {c["comp_id"]: c["name"] for c in store.competencies(fw["framework_id"])}
     actions = []
     for s in readiness.blocking:
-        course = _course_for(names.get(s.comp_id, ""))
+        course = _course_for(s.comp_id, s.expected_level)
         anchor = store.anchors(fw["framework_id"], s.comp_id).get(s.expected_level, {})
         actions.append({
             "title": f"{s.comp_id} {names.get(s.comp_id, '')}: close the {s.kind} gap ({s.skill_code} scored {s.score})"[:140],
@@ -784,6 +906,16 @@ def decide_cycle(cycle_id: str, user: dict, today: date | None = None) -> Readin
                       + f"Target behaviour (L{s.expected_level}): {anchor.get(s.kind, '')}"[:500],
             "success_measure": f"Shows the L{s.expected_level} {s.kind} behaviour in real work, with evidence, at the next cycle.",
             "source": "plan"})
+    if readiness.gate_passed is False:
+        level = (store.expectations(fw["framework_id"], cycle["target_band"]).get("C3") or {}).get("expected_level", 2)
+        course = _course_for("C3", level)
+        actions.append({
+            "title": f"C3 {names.get('C3', 'Responsible AI')}: pass the gate at the next cycle"[:140],
+            "action_type": "training" if course else "practice", "skill": names.get("C3"),
+            "due_date": (today + timedelta(days=30)).isoformat(),
+            "detail": (f"Course {course['course_id']}: {course['title']}. " if course else "")
+                      + "Policy and situational-judgement items decide the gate.",
+            "success_measure": "Passes the C3 policy and SJT cut scores at the next cycle.", "source": "plan"})
     if actions:
         lifecycle_store.add_actions(cycle["user_id"], actions, user["id"])
     verdict = verdict_text(readiness)

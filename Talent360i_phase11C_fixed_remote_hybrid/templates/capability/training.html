@@ -1,0 +1,52 @@
+{% extends 'base.html' %}
+{% from 'partials/capability.html' import pillar_heading %}
+{% block title %}Training Catalogue{% endblock %}{% block breadcrumb %}Capability / Training catalogue{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">CAPABILITY · TRAINING CATALOGUE</p><h1>Training catalogue</h1>
+  <p>Generated from the GDO capability framework: for each competency, a <b>Foundation</b> (L1–L2), <b>Practitioner</b> (L3–L4) and <b>Expert</b> (L5–L6) course. Objectives are the framework's level anchors; each module trains one of the competency's skills in the format that skill is assessed in. Capability cycles assign these courses to close the gaps they find.</p></div>
+  {% if current_user.role in ('admin', 'hr', 'leader') %}
+  <form method="post" action="/cap/training/regenerate"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button class="btn-ghost" type="submit" title="Rebuild from the active framework">↻ Regenerate</button></form>{% endif %}
+</div>
+{% if notice %}<div class="flash ok" role="status">{{ notice }}</div>{% endif %}
+
+{% if mine %}
+<section class="lc-section lc-card">
+  <div class="lc-card-head"><div><h2>Recommended for you</h2><p>From your grade{{ ' (' ~ band ~ ')' if band }} and your latest capability result.</p></div></div>
+  <div class="course-grid">
+  {% for c in mine %}
+    <article class="course pillar-{{ c.pillar.number }}">
+      <span class="cap-chip pillar-{{ c.pillar.number }}">{{ c.pillar.number }} {{ c.pillar.name }}</span>
+      <h3><a href="/cap/training/{{ c.course_id }}">{{ c.title }}</a></h3>
+      <p class="lc-meta">{{ c.why }}</p>
+      <p class="lc-meta">{{ c.duration_hours }} h · {{ c.delivery_type }}</p>
+    </article>
+  {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<section class="lc-section">
+  <div class="section-heading"><div><h2>All courses ({{ total }})</h2><p>Grouped by capability pillar.</p></div>
+    <form method="get" action="/cap/training" class="inline-form" style="display:flex;gap:8px;flex-wrap:wrap">
+      <label class="visually-hidden" for="f-comp">Competency</label>
+      <select id="f-comp" name="comp"><option value="">All competencies</option>{% for c in comps %}<option value="{{ c.comp_id }}" {{ 'selected' if c.comp_id == comp }}>{{ c.comp_id }} {{ c.name }}</option>{% endfor %}</select>
+      <label class="visually-hidden" for="f-tier">Level</label>
+      <select id="f-tier" name="tier"><option value="">All levels</option>{% for t, name, lo, hi in tiers %}<option value="{{ t }}" {{ 'selected' if t == tier }}>{{ name }} (L{{ lo }}–L{{ hi }})</option>{% endfor %}</select>
+      <button class="button secondary" type="submit">Filter</button></form></div>
+  {% for p in groups %}
+  <article class="lc-card" style="margin-bottom:14px">{{ pillar_heading(p, p.courses|length) }}
+    <div class="course-grid">
+    {% for c in p.courses %}
+      <article class="course pillar-{{ p.number }}">
+        <span class="badge">{{ c.tier_name }} · L{{ c.min_level }}–L{{ c.max_level }}</span>
+        <h3><a href="/cap/training/{{ c.course_id }}">{{ c.title }}</a></h3>
+        <p>{{ c.summary }}</p>
+        <p class="lc-meta">{{ c.course_id }} · {{ c.duration_hours }} h · {{ c.delivery_type }}</p>
+      </article>
+    {% endfor %}
+    </div>
+  </article>
+  {% else %}<div class="lc-empty">No courses match. Clear the filter{{ ', or regenerate the catalogue' if current_user.role in ('admin', 'hr', 'leader') }}.</div>{% endfor %}
+</section>
+{% endblock %}

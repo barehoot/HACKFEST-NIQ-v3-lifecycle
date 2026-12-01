@@ -10,7 +10,7 @@
 {% for u in users %}
 {% set held = grants.get(u.user_id, []) %}
 <tr>
-  <td><b>{{ u.full_name }}</b><br><small>{{ u.job_title }}</small><br><small>{{ u.email }}</small></td>
+  <td><b>{{ u.full_name }}</b><br><small>{{ u.job_title }}{% if user_bands.get(u.user_id) %} · grade {{ user_bands[u.user_id] }}{% endif %}</small><br><small>{{ u.email }}</small></td>
   <td>{{ u.username }}</td>
   <td><span class="badge {{ 'purple' if u.role == 'hr' else 'blue' }}" title="Primary role">{{ roles.get(u.role, u.role) }}</span>
     {% for g in held %}<span class="badge outline" title="Granted: {{ g.reason }}">{{ roles.get(g.role, g.role) }}{% if g.expires_at %} · until {{ g.expires_at[:10] }}{% endif %}</span> {% endfor %}</td>
@@ -66,13 +66,24 @@
     {% for value, label in grantable.items() %}<label class="inline-check"><input type="checkbox" name="extra_roles" value="{{ value }}"> {{ label }}</label> {% endfor %}
   </fieldset>
   <div class="two-col">
-    <label>Reason for the extra roles<input name="grant_reason" placeholder="14-day capability pilot, lead acts as HRBP, Leader and SME"></label>
+    <label>Reason for the extra roles<input name="grant_reason" placeholder="e.g. team lead also acts as HRBP and SME"></label>
     <label>Extra roles expire (optional)<input type="date" name="grant_expires_at"></label>
   </div>
   <div class="two-col">
-    <label>Department<input name="department"></label>
-    <label>Job title<input name="job_title"></label>
+    <label>Job profile <span class="hint">the role they are gauged on</span><select name="role_id"><option value="">—</option>{% for r in job_roles %}<option value="{{ r.role_id }}">{{ r.role_name }} · {{ r.tower }}</option>{% endfor %}</select></label>
+    <label>Grade <span class="hint">sets the expected capability levels</span><select name="grade"><option value="">—</option>
+      <optgroup label="Specialist">{% for b in bands if not b.startswith('M') %}<option value="{{ b }}">{{ b }}</option>{% endfor %}</optgroup>
+      <optgroup label="Managerial">{% for b in bands if b.startswith('M') %}<option value="{{ b }}">{{ b }}</option>{% endfor %}</optgroup></select></label>
   </div>
+  <div class="two-col">
+    <label>Department<select name="dept_id"><option value="">—</option>{% for d in departments %}<option value="{{ d.dept_id }}">{{ d.name }}</option>{% endfor %}</select></label>
+    <label>…or a new department<input name="new_department" maxlength="80" placeholder="Created with this user"></label>
+  </div>
+  <div class="two-col">
+    <label>Department label <span class="hint">optional; defaults to the department</span><input name="department"></label>
+    <label>Job title <span class="hint">optional; defaults to the job profile</span><input name="job_title"></label>
+  </div>
+  <p class="hint">No job profile for the role yet? Upload its JD under <a href="/org/jd">JD Upload to Skills</a> first; it goes live after a second person approves.</p>
   <label>Manager (for employee accounts)<select name="manager_id"><option value="">No manager</option>{% for m in managers %}<option value="{{ m.user_id }}">{{ m.full_name }}</option>{% endfor %}</select></label>
   <button class="button primary" type="submit">Create user</button>
 </form>

@@ -17,8 +17,8 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from services import (api_client, auth, coding, db, engagement, insights, integrity, licence, lifecycle_store, performance, probation,
-                      progression, question_bank, role_grants, schedule, security, tni)
+from services import (api_client, auth, capability_store, coding, db, engagement, insights, integrity, licence, lifecycle_store,
+                      performance, probation, progression, question_bank, role_grants, schedule, security, tni)
 from services.backend_api import BackendAPIError
 from domain import demo_data, frameworks, a4_evidence, governance
 from routes import account, capability, career, hr, jd_intake, lifecycle_people, lifecycle_self, org_admin, platform
@@ -1251,7 +1251,9 @@ def admin_users_page(request: Request, status_code: int = 200, error: str | None
     return render(request, "admin/users.html", status_code=status_code, page_title="User Management",
                   users=api_client.get_all_users(), managers=api_client.get_manager_options(), roles=auth.USER_ROLES,
                   grantable={r: auth.USER_ROLES[r] for r in role_grants.GRANTABLE}, grants=role_grants.grants_by_user(),
-                  sod_mode=role_grants.sod_mode(), notice=request.session.pop("flash", None), error=error)
+                  sod_mode=role_grants.sod_mode(), notice=request.session.pop("flash", None), error=error,
+                  departments=lifecycle_store.list_departments(), job_roles=db.list_roles(), bands=capability_store.BAND_IDS,
+                  user_bands=capability_store.bands_for([u["user_id"] for u in api_client.get_all_users()]))
 
 
 @app.get("/admin/users")
@@ -1267,12 +1269,36 @@ def admin_create_user(
     manager_id: Annotated[str | None, Form()] = None,
     extra_roles: Annotated[list[str], Form()] = [],  # noqa: B006 -- FastAPI form default
     grant_reason: Annotated[str, Form()] = "", grant_expires_at: Annotated[str, Form()] = "",
+    grade: Annotated[str, Form()] = "", dept_id: Annotated[str, Form()] = "", new_department: Annotated[str, Form()] = "",
+    role_id: Annotated[str, Form()] = "",
     csrf_token: Annotated[str, Form()] = "",
     user: dict = Depends(auth.require_role("admin")),
 ):
     security.validate_csrf(request, csrf_token)
     if role not in auth.USER_ROLES:
         raise HTTPException(400, "Unknown role")
+    grade = security.clean_form_text(grade, 4).upper()
+    if grade and grade not in capability_store.BAND_IDS:
+        return admin_users_page(request, status_code=400, error=f"Unknown grade {grade}: use one of {', '.join(capability_store.BAND_IDS)}.")
+    job_role = None
+    if role_id:  # the job profile: its name is the job title the skill gaps and assessments key on
+        job_role = next((r for r in db.list_roles() if r["role_id"] == security.clean_form_text(role_id, 40)), None)
+        if not job_role:
+            return admin_users_page(request, status_code=400, error="Unknown job profile.")
+    dept = None
+    if security.clean_form_text(new_department, 80):
+        dept = lifecycle_store.ensure_department(security.clean_form_text(new_department, 80),
+                                                 tower=job_role["tower"] if job_role else None, created_by=user["id"])
+    elif dept_id:
+        dept = lifecycle_store.get_department(security.clean_form_text(dept_id, 40))
+        if not dept:
+            return admin_users_page(request, status_code=400, error="Unknown department.")
+        dept = dept["dept_id"]
+    dept_name = (lifecycle_store.get_department(dept) or {}).get("name", "") if dept else ""
+    if job_role and not job_title.strip():
+        job_title = job_role["role_name"]
+    if dept_name and not department.strip():
+        department = dept_name
     try:
         clean_username = security.validate_username(security.clean_form_text(username, 60))
         clean_email = security.validate_email(security.clean_form_text(email, 120))
@@ -1299,6 +1325,13 @@ def admin_create_user(
     for extra in extras:
         governance.record_audit(user["id"], user["role"], "role_granted", "/admin/users",
                                 details={"user_id": created["user_id"], "role": extra})
+    if dept:
+        lifecycle_store.upsert_profile(created["user_id"], hire_date=date.today().isoformat(), dept_id=dept)
+    if grade:  # the capability grade the person is gauged against (expected levels per competency)
+        capability_store.set_band(created["user_id"], grade, user["id"])
+    request.session["flash"] = (f"{created['full_name']} can now sign in as {created['username']}"
+                                + (f" · grade {grade}" if grade else "") + (f" · {job_title}" if job_title else "")
+                                + (f" · {dept_name}" if dept_name else "") + ".")
     if role == "employee":
         performance.refresh([created["user_id"]], escalate=False)  # shows up under their manager straight away
     return RedirectResponse("/admin/users", status_code=303)

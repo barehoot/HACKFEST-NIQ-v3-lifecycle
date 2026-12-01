@@ -1,0 +1,32 @@
+{% extends 'base.html' %}{% set c = course %}
+{% block title %}{{ c.course_id }} · Training{% endblock %}{% block breadcrumb %}Capability / Training catalogue / {{ c.course_id }}{% endblock %}
+{% block content %}
+<a class="text-link" href="/cap/training">← Training catalogue</a>
+<div class="page-heading" style="margin-top:8px"><div>
+  <p class="eyebrow">{{ c.course_id }} · PILLAR {{ c.pillar.number }} {{ c.pillar.name|upper }} · {{ c.tier_name|upper }}</p>
+  <h1>{{ c.title }}</h1>
+  <p>{{ c.summary }}</p>
+  <p class="lc-meta">{{ c.duration_hours }} hours · {{ c.delivery_type }} · framework {{ c.framework_id }}</p></div></div>
+
+<section class="lc-grid-2 lc-section">
+  <article class="lc-card"><h2>Learning objectives</h2>
+    <p class="lc-sub">The framework's anchors for L{{ c.min_level }}–L{{ c.max_level }}: what you will be able to show.</p>
+    <ul class="ready-list">
+    {% for o in c.objectives %}<li class="ok"><span class="ready-ico" aria-hidden="true">L{{ o.level }}</span>
+      <div><b>{{ 'Hard skill' if o.kind == 'hard' else 'Behaviour' }}</b><small>{{ o.text }}</small></div></li>{% endfor %}
+    </ul>
+  </article>
+  <article class="lc-card"><h2>Modules</h2>
+    <p class="lc-sub">One per skill of {{ c.comp_id }}, in the format that skill is assessed in.</p>
+    {% for m in c.modules %}
+    <div class="course pillar-{{ c.pillar.number }}" style="margin-bottom:10px">
+      <span class="badge">{{ m.skill_code }} · {{ m.format }}</span>
+      <h3>{{ m.name }}</h3>
+      <p>{{ m.how }}</p>
+      {% if m.outcome %}<p class="lc-meta"><b>Outcome at L{{ c.max_level }}:</b> {{ m.outcome }}</p>{% endif %}
+    </div>
+    {% endfor %}
+    <p class="lc-meta"><b>How progress is proven:</b> {{ c.assessment }}</p>
+  </article>
+</section>
+{% endblock %}

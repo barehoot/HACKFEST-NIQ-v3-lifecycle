@@ -1,15 +1,24 @@
-{# Skill capability = a GDO competency (C1-C12, never the C3 gate) or "Role-specific & Technical". #}
+{# Every skill sits in one GDO pillar and competency (C1-C12, never the C3 gate). #}
 
 {% macro cap_chip(value) -%}
-{% set code = value|comp_of %}
-{% if code %}<span class="cap-chip comp" title="GDO competency">{{ value }}</span>
-{% else %}<span class="cap-chip role" title="Process or tool knowledge of this role">Role-specific &amp; Technical</span>{% endif %}
+{% set code = value|comp_of %}{% set p = value|pillar_of %}
+{% if code %}<span class="cap-chip pillar-{{ p.number }}" title="Pillar {{ p.number }} {{ p.name }} · {{ p.verb }}">{{ value }}</span>
+{% else %}<span class="cap-chip" title="Not placed yet">Unplaced</span>{% endif %}
 {%- endmacro %}
 
-{% macro cap_select(name, selected, options, label='Capability') -%}
+{% macro cap_select(name, selected, groups, label='Capability') -%}
 <label>{{ label }}
   <select name="{{ name }}">
     {% set code = selected|comp_of %}
-    {% for opt in options %}<option value="{{ opt }}" {{ 'selected' if opt == selected or (code and (opt|comp_of) == code) or (not code and loop.first and not selected) else '' }}>{{ opt }}</option>{% endfor %}
+    {% if not code %}<option value="" selected>Place from the skill name</option>{% endif %}
+    {% for title, labels in groups %}<optgroup label="{{ title }}">
+      {% for opt in labels %}<option value="{{ opt }}" {{ 'selected' if code and (opt|comp_of) == code else '' }}>{{ opt }}</option>{% endfor %}
+    </optgroup>{% endfor %}
   </select></label>
+{%- endmacro %}
+
+{# Skills grouped by pillar: a heading per pillar, then the caller's rows. #}
+{% macro pillar_heading(p, count) -%}
+<h3 class="cap-group-h pillar-h pillar-{{ p.number }}"><span class="pillar-no">{{ p.number }}</span> {{ p.name }}
+  <small class="muted">{{ p.verb }} · {{ p.tagline }} · {{ count }} skill{{ '' if count == 1 else 's' }}</small></h3>
 {%- endmacro %}

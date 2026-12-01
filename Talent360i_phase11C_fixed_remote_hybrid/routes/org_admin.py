@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
 from domain import governance
-from services import auth, db, job_profiles, lifecycle_store as store, performance, probation, security, skill_advisor
+from services import auth, capability_taxonomy, db, job_profiles, lifecycle_store as store, performance, probation, security, skill_advisor
 from routes.web import flash, pop_flash, render
 
 router = APIRouter()
@@ -375,9 +375,8 @@ def skills_page(request: Request, tower: str = "", status_code: int = 200, error
     towers = job_profiles.towers()
     tower = tower if tower in towers else ""
     catalogue = store.skill_catalogue(tower or None)
-    groups: dict[str, list] = {}
-    for skill in catalogue:
-        groups.setdefault(skill["tower"] or "Cross-vertical", []).append(skill)
+    # Grouped by GDO pillar (C1-C12 competencies), the framework every employee is gauged on.
+    groups = capability_taxonomy.group([dict(skill) for skill in catalogue])
     return render(request, "org/skills.html", status_code=status_code, groups=groups, total=len(catalogue),
                   verticals=store.list_verticals(), selected_tower=tower, generic=store.generic_indicators(),
                   suggestions=store.list_skill_suggestions(scope="catalogue"),

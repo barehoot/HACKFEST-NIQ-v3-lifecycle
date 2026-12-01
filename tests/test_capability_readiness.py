@@ -1,5 +1,5 @@
 """
-GDO AI-era capability framework (design section 4): the seed, the readiness rule, score
+GDO capability framework (design section 4): the seed, the readiness rule, score
 precedence, double-scoring, the Agent 4 interview draft and the cycle lifecycle.
 
   ready for a band = every DEEP skill 3+  AND  no AI INTERVIEW / AUTOMATED skill at 1  AND  the C3 gate passed

@@ -1,6 +1,6 @@
 {# Agent 8 building blocks shared by onboarding and the job-profile page:
    the readiness checklist and the review form for AI-pitched skills.
-   Import WITH CONTEXT: the review form reads capability_options. #}
+   Import WITH CONTEXT: the review form reads capability_groups. #}
 {% from 'partials/capability.html' import cap_chip, cap_select %}
 
 {% macro readiness_card(r, role_id) -%}
@@ -36,7 +36,7 @@
       {% if s.rationale %}<p class="pitch-why">{{ s.rationale }}</p>{% endif %}
       <div class="pitch-fields">
         <label>Target <select name="level_{{ s.suggestion_id }}">{% for n in range(1, 6) %}<option value="{{ n }}" {{ 'selected' if n == p.target_level }}>L{{ n }}</option>{% endfor %}</select></label>
-        {{ cap_select('capability_' ~ s.suggestion_id, p.capability, capability_options) }}
+        {{ cap_select('capability_' ~ s.suggestion_id, p.capability, capability_groups) }}
         <label class="check"><input type="checkbox" name="critical_{{ s.suggestion_id }}" value="1" {{ 'checked' if p.is_critical }}> Critical</label>
         <label class="pitch-behaviour">Behaviour at the target level
           <textarea name="behavior_{{ s.suggestion_id }}" maxlength="400" rows="2" placeholder="Observable work at this level -- question generation is grounded on it">{{ p.behavior_indicator or '' }}</textarea></label>

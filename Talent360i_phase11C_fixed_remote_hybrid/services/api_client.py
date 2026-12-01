@@ -1366,6 +1366,10 @@ def backend_code_review(challenge: dict, code: str, language: str):
     return backend_api.code_review(challenge, code, language)
 
 
+def backend_written_review(task: dict, text: str):
+    return backend_api.written_review(task, text)
+
+
 def backend_skill_advice(payload: dict):
     return backend_api.skill_advice(payload)
 

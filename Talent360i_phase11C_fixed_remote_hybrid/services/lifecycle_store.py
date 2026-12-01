@@ -702,6 +702,26 @@ def create_department(*, name: str, tower: str | None, description: str, leader_
         c.close()
 
 
+def ensure_department(name: str, *, tower: str | None, created_by: str) -> str | None:
+    """The dept_id of the department with this name (case-insensitive), creating it when new.
+    None for a blank name. Used by the admin's new-employee form and the JD upload."""
+    name = " ".join(str(name or "").split())[:80]
+    if len(name) < 2:
+        return None
+    for _ in range(2):  # a second look covers a department created concurrently under the same name
+        c = conn()
+        try:
+            row = c.execute("SELECT dept_id FROM departments WHERE lower(name) = lower(?)", (name,)).fetchone()
+        finally:
+            c.close()
+        if row:
+            return row[0]
+        created = create_department(name=name, tower=tower, description="", leader_id=None, created_by=created_by)
+        if created:
+            return created
+    return None
+
+
 def departments_led_by(leader_id: str) -> list[str]:
     c = conn()
     try:
@@ -1638,7 +1658,7 @@ def apply_skill_change(role_id: str, action: str, skill: str, payload: dict) -> 
                 skill_id, capability = master["skill_id"], payload.get("capability") or master["capability"]
             else:
                 skill_id, capability = _id("SK"), payload.get("capability")
-            capability = capability_taxonomy.normalise(capability, skill)  # a GDO competency or role-specific
+            capability = capability_taxonomy.normalise(capability, skill)  # its GDO pillar competency
             if not master:
                 generic = dict(c.execute("SELECT level, behavior_indicator FROM proficiency_levels").fetchall())
                 c.execute("INSERT INTO skill_master (skill_id, tower, skill, capability, l1_indicator, l2_indicator, l3_indicator, "

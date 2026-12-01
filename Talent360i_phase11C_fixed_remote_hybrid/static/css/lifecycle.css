@@ -727,14 +727,22 @@ table.compact td, table.compact th { padding: 6px 8px; }
   cursor: pointer; text-decoration: underline; }
 .hint.tone-bad { color: var(--lc-poor); }
 
-/* ---------- skill capability (GDO competency or role-specific) ---------- */
+/* ---------- skill capability: one of the five GDO pillars ---------- */
 .cap-chip { display: inline-flex; align-items: center; border-radius: 6px; padding: 3px 8px; font-size: 11px; font-weight: 700;
-  white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.cap-chip.comp { background: var(--lc-ai-soft); color: var(--lc-ai); }
-.cap-chip.role { background: #eef2f7; color: #475569; }
+  white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; background: #eef2f7; color: #475569; }
+.pillar-01 { --pillar: #2563eb; --pillar-soft: #e8f0fe; }  /* AI Foundation · VALIDATE */
+.pillar-02 { --pillar: #0f766e; --pillar-soft: #e3f4f1; }  /* Business & Operations · OPERATE */
+.pillar-03 { --pillar: #b45309; --pillar-soft: #fdf1e2; }  /* Judgment & Impact · DECIDE */
+.pillar-04 { --pillar: #7c3aed; --pillar-soft: #f1ebfd; }  /* Quality & Problem Solving · IMPROVE */
+.pillar-05 { --pillar: #be185d; --pillar-soft: #fce8f1; }  /* People & Stakeholder Leadership · LEAD */
+.cap-chip[class*="pillar-"] { background: var(--pillar-soft); color: var(--pillar); }
 .cap-group-h { margin: 18px 0 8px; font-size: 13px; font-weight: 800; color: var(--lc-ink); letter-spacing: .2px; }
 .cap-group-h:first-of-type { margin-top: 4px; }
 .cap-group-h small { font-weight: 600; }
+.pillar-h { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 8px; padding-left: 10px; border-left: 3px solid var(--pillar, #94a3b8); }
+.pillar-h .pillar-no { display: inline-grid; place-items: center; min-width: 26px; height: 20px; border-radius: 5px; font-size: 11px;
+  background: var(--pillar-soft, #eef2f7); color: var(--pillar, #475569); }
+.lc-card > .pillar-h:first-child { margin-top: 0; }
 /* AI-pitch review: Target | Capability | Critical, then the behaviour on its own row. */
 .pitch-fields { grid-template-columns: 90px minmax(200px, 1fr) auto; }
 .pitch-fields .pitch-behaviour { grid-column: 1 / -1; }
@@ -763,3 +771,16 @@ table.compact td, table.compact th { padding: 6px 8px; }
 .jd-upload-skills input:not([type=checkbox]), .jd-upload-skills select { width: 100%; }
 @media (max-width: 1100px) { .jd-layout { grid-template-columns: 1fr; } .jd-side { position: static; max-height: none; } }
 @media (max-width: 900px) { .anchor-grid { grid-template-columns: 1fr; } .pitch-fields { grid-template-columns: 1fr; } }
+
+/* ---------- capability work tasks (Tier 1 Part C) and the training catalogue ---------- */
+.work-task { border: 1px solid var(--lc-line, #e2e8f0); border-radius: 10px; padding: 14px 16px; margin: 0 0 14px; }
+.work-task legend { padding: 0 6px; font-weight: 700; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.work-prompt { white-space: pre-line; margin: 6px 0 10px; line-height: 1.5; }
+.code-input, .work-code { font-family: Consolas, "Cascadia Mono", "Courier New", monospace; font-size: 12.5px; line-height: 1.45; tab-size: 4; }
+.work-code { white-space: pre-wrap; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; max-height: 320px; overflow: auto; }
+.work-review { display: grid; gap: 4px; margin-top: 8px; font-size: 12.5px; }
+.course-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.course { border: 1px solid var(--lc-line, #e2e8f0); border-left: 3px solid var(--pillar, #94a3b8); border-radius: 10px; padding: 12px 14px; background: #fff; }
+.course h3 { margin: 4px 0 6px; font-size: 14px; }
+.course p { margin: 4px 0; font-size: 12.5px; }
+.course ul { margin: 6px 0 0 16px; padding: 0; font-size: 12.5px; }

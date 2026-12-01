@@ -1,7 +1,7 @@
 {% extends 'base.html' %}{% block title %}JD Upload to Skills{% endblock %}{% block breadcrumb %}{{ current_user.role_label }} / JD upload{% endblock %}
 {% block content %}
 <div class="page-heading"><div><p class="eyebrow">ORGANISATION DESIGN · JD TO SKILLS</p><h1>Upload a job description</h1>
-  <p>Upload the JD and type the few skills you already know the role needs. <b>Agent 8</b> drafts the rest, catalogue first, each backed by words from the JD and tagged as <b>role-specific &amp; technical</b> or to a <b>GDO competency</b>. You review every skill; a second person approves before the job profile goes live.</p></div></div>
+  <p>Upload the JD and type the few skills you already know the role needs. <b>Agent 8</b> drafts the rest, catalogue first, each backed by words from the JD and placed in a <b>capability pillar and competency</b> (C1–C12) of the GDO framework. You review every skill; a second person approves before the job profile goes live.</p></div></div>
 {% if notice %}<div class="flash ok" role="status">{{ notice }}</div>{% endif %}
 {% if error %}<div class="flash err" role="alert">{{ error }}</div>{% endif %}
 
@@ -21,8 +21,9 @@
     </div>
     <div class="row">
       <label>Department <span class="hint">optional</span><select name="dept_id"><option value="">—</option>{% for d in departments %}<option value="{{ d.dept_id }}" {{ 'selected' if form.dept_id == d.dept_id else '' }}>{{ d.name }}</option>{% endfor %}</select></label>
-      <label>Role name <span class="hint">optional; Agent 8 proposes one</span><input name="role_name" maxlength="120" value="{{ form.role_name or '' }}"></label>
+      <label>…or a new department <span class="hint">created with the job profile</span><input name="new_department" maxlength="80" value="{{ form.new_department or '' }}" placeholder="e.g. Finance Automation CoE"></label>
     </div>
+    <label>Role name <span class="hint">optional; Agent 8 proposes one</span><input name="role_name" maxlength="120" value="{{ form.role_name or '' }}"></label>
     <div>
       <p class="cap-group-h">Basic skills the role needs <small class="muted">(up to 15; must-haves are always kept)</small></p>
       <table class="jd-upload-skills"><thead><tr><th>Skill</th><th style="width:96px">Level</th><th style="width:90px">Must-have</th></tr></thead><tbody>

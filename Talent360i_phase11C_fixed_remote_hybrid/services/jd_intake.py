@@ -276,8 +276,8 @@ def _capability_for(skill: str, match: dict | None, raw: dict) -> str:
     proposed = sanitise_text(raw.get("capability"), 80)
     if not capability_taxonomy.comp_of(proposed) and raw.get("comp_id"):
         proposed = capability_taxonomy.label(str(raw.get("comp_id")))
-    if capability_taxonomy.comp_of(proposed) or (proposed == capability_taxonomy.ROLE_SPECIFIC):
-        return proposed
+    if capability_taxonomy.comp_of(proposed):
+        return capability_taxonomy.label(capability_taxonomy.comp_of(proposed))
     if match and match.get("capability"):
         return capability_taxonomy.normalise(match["capability"], skill)
     return capability_taxonomy.classify(skill)

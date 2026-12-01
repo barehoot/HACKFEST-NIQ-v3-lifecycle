@@ -78,10 +78,15 @@ async def jd_upload(request: Request, user: dict = Depends(auth.require_role(*ED
         name = form.get(f"basic_skill_{n}")
         if name and str(name).strip():
             basics.append({"skill": str(name), "level": form.get(f"basic_level_{n}") or None, "must": bool(form.get(f"basic_must_{n}"))})
+    tower = security.clean_form_text(form.get("tower"), 8)
+    dept_id = security.clean_form_text(form.get("dept_id"), 40) or None
+    new_dept = security.clean_form_text(form.get("new_department"), 80)
+    if new_dept:  # a new department for this job profile
+        dept_id = store.ensure_department(new_dept, tower=tower or None, created_by=user["user_id"])
     try:
         intake_id = jd_intake.create_intake(
-            file_name=jd_file.filename, data=data, tower=security.clean_form_text(form.get("tower"), 8),
-            dept_id=security.clean_form_text(form.get("dept_id"), 40) or None, band_id=security.clean_form_text(form.get("band_id"), 4),
+            file_name=jd_file.filename, data=data, tower=tower,
+            dept_id=dept_id, band_id=security.clean_form_text(form.get("band_id"), 4),
             basic_skills=basics, role_name=security.clean_form_text(form.get("role_name"), 120) or None, user=user)
     except PermissionError:
         raise HTTPException(403, "Access restricted") from None

@@ -70,6 +70,7 @@ from agent5_outline import MAX_ITEMS as OUTLINE_MAX_ITEMS, OutlineInputError, bu
 from agent6_performance import InsightInputError, build_insight  # noqa: E402
 from agent7_evidence import ClassifyInputError, classify as classify_evidence  # noqa: E402
 from agent4_code_review import CodeReviewInputError, LANGUAGES as CODE_LANGUAGES, review_code  # noqa: E402
+from agent4_written_review import WrittenReviewInputError, review_written  # noqa: E402
 from agent8_skill_advisor import SkillAdviceInputError, advise as advise_skills, assess_resume  # noqa: E402
 from agent9_performance_summary import SummaryInputError, build_summary  # noqa: E402
 
@@ -111,6 +112,7 @@ _RATE_LIMITS = {  # path prefix -> (max requests, window seconds) per client; fi
     "/api/evidence": (20, 60),
     "/api/performance-insight": (30, 60),
     "/api/code-review": (20, 60),
+    "/api/written-review": (20, 60),
     "/api/skill-advice": (20, 60),
     "/api/cap-interview": (60, 60),
     "/api/cap-items": (20, 60),
@@ -796,6 +798,28 @@ async def code_review(payload: CodeReviewRequest):
     try:
         result = review_code(payload.challenge.model_dump(), payload.code, payload.language)
     except CodeReviewInputError as exc:
+        return JSONResponse(status_code=400, content={"message": str(exc)})
+    return _label_ai(result)
+
+
+class WrittenTask(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    prompt: str = Field(min_length=1, max_length=5000)
+    rubric: str | None = Field(default=None, max_length=3000)
+    anchors: str | None = Field(default=None, max_length=2000)
+
+
+class WrittenReviewRequest(BaseModel):
+    task: WrittenTask
+    text: str = Field(max_length=8000)
+
+
+@app.post("/api/written-review", dependencies=[Depends(require_api_token)])
+async def written_review(payload: WrittenReviewRequest):
+    """Agent 4 written-work reviewer (capability work tasks): rubric + level anchors. The assessor confirms."""
+    try:
+        result = review_written(payload.task.model_dump(), payload.text)
+    except WrittenReviewInputError as exc:
         return JSONResponse(status_code=400, content={"message": str(exc)})
     return _label_ai(result)
 

@@ -46,19 +46,21 @@ MAX_ROLE_ITEMS = 10
 MAX_CATALOGUE_ITEMS = 6
 MAX_CRITICAL = 3
 MAX_TEXT = 2500
-# A skill's capability is a GDO AI-era competency (never the C3 gate) or the role's own process / tool
-# knowledge. Same labels as the portal's services/capability_taxonomy.py.
-ROLE_SPECIFIC = "Role-specific & Technical"
-CAPABILITIES = (ROLE_SPECIFIC, "C1 Data & AI Output Validation", "C2 AI Fluency & Automation",
+# Every skill sits in one GDO pillar and competency (never the C3 gate); a job's own process, product
+# and tool knowledge is C4. Same labels as the portal's services/capability_taxonomy.py.
+PILLAR_GUIDE = ("01 AI Foundation: C1, C2 | 02 Business & Operations: C4, C5 | 03 Judgment & Impact: C6, C7 | "
+                "04 Quality & Problem Solving: C8, C9 | 05 People & Stakeholder Leadership: C10, C11, C12")
+CAPABILITIES = ("C1 Data & AI Output Validation", "C2 AI Fluency & Automation",
                 "C4 Product & End-to-End Systems Knowledge", "C5 Delivery & Operational Risk Ownership",
                 "C6 Judgment & Decision-Making", "C7 Client & Commercial Impact", "C8 Root-Cause Diagnosis",
                 "C9 Process & Control Design", "C10 Communication & Influence", "C11 Change Leadership & Adoption",
                 "C12 People Development")
-_CAP_BY_CODE = {c.split(" ", 1)[0]: c for c in CAPABILITIES[1:]}
+_CAP_BY_CODE = {c.split(" ", 1)[0]: c for c in CAPABILITIES}
 
 
 def _capability(value, comp_id=None):
-    """A valid capability label from the model's capability text or comp_id (else role-specific)."""
+    """A valid capability label from the model's capability text or comp_id; "" when neither names one
+    (the portal then places the skill from its name)."""
     text = " ".join(str(value or "").split())
     code = (text.split(" ", 1)[0] if text else "").upper()
     if code in _CAP_BY_CODE:
@@ -66,7 +68,7 @@ def _capability(value, comp_id=None):
     for label in CAPABILITIES:
         if text.lower() in (label.lower(), label.split(" ", 1)[-1].lower()):
             return label
-    return _CAP_BY_CODE.get(str(comp_id or "").upper(), ROLE_SPECIFIC)
+    return _CAP_BY_CODE.get(str(comp_id or "").upper(), "")
 
 SYSTEM_PROMPT = """You are a skills architect for a finance-operations shared-services organisation. You design \
 the skill requirements of job profiles and keep the skill catalogue current with the market. Prefer skills that \
@@ -87,11 +89,11 @@ WATCHLIST = (
      "Matching engines and GenAI copilots are moving reconciliations from manual ticking to exception review."),
     ("Intelligent Document Processing", "C2 AI Fluency & Automation",
      "OCR/ML invoice and remittance capture is replacing keying; teams tune and supervise the models."),
-    ("E-Invoicing & Tax Compliance", ROLE_SPECIFIC,
+    ("E-Invoicing & Tax Compliance", "C4 Product & End-to-End Systems Knowledge",
      "Mandatory e-invoicing (EU ViDA, India IRN, LATAM CFDI) changes how invoices are issued and validated."),
     ("Continuous Controls Monitoring", "C9 Process & Control Design",
      "Auditors expect automated, always-on control testing instead of quarterly samples."),
-    ("Process Mining", ROLE_SPECIFIC,
+    ("Process Mining", "C8 Root-Cause Diagnosis",
      "Event-log analytics (Celonis-style) pinpoint where P2P and O2C cycles leak time and cash."),
     ("Low-Code Automation (Power Automate / RPA)", "C2 AI Fluency & Automation",
      "Citizen-developer automation is now expected of senior associates for repetitive close tasks."),
@@ -162,7 +164,7 @@ def rules_role(payload):
         if name.lower() in known:
             continue
         known.add(name.lower())
-        out.append({"skill": name[:80], "existing": False, "capability": ROLE_SPECIFIC, "target_level": target,
+        out.append({"skill": name[:80], "existing": False, "capability": "", "target_level": target,
                     "is_critical": False,
                     "behavior_indicator": f"At L{target}, applies {name} to the role's day-to-day work independently and explains the result.",
                     "rationale": "Listed in the role's own plain-words skills."})
@@ -242,8 +244,8 @@ Rules:
 - target_level 1-5 fits the grade (B3 ~ 3, B4 ~ 3-4, P3/P4 ~ 4).
 - is_critical: true for at most {MAX_CRITICAL} skills the job cannot be done without.
 - behavior_indicator: one concrete sentence (20-400 characters) of observable work at the target level in THIS job.
-- capability: exactly one of: {"; ".join(CAPABILITIES)}. Use "{ROLE_SPECIFIC}" for process, product or tool
-  knowledge of this job; a competency for how the work is done.
+- capability: exactly one of: {"; ".join(CAPABILITIES)} (pillars: {PILLAR_GUIDE}). Process, product or tool
+  knowledge of this job is C4; reconciliation / checking is C1; automation and coding are C2.
 - rationale: one sentence on why this job needs it (cite a trend when one applies).{_feedback(failures)}
 
 Respond with ONLY this JSON object:
@@ -358,7 +360,7 @@ MAX_JD_SKILLS, MIN_JD_SKILLS = 12, 3
 JD_BAND_TARGET = {"B2": 2, "B3": 3, "B4": 4, "P5": 5, "P6": 5, "P7": 5, "M5": 4, "M6": 5, "M7": 5}
 COMP_IDS = tuple(f"C{n}" for n in range(1, 13))
 JD_SYSTEM_PROMPT = """You are a skills architect for a data-operations organisation. You read a job description \
-and draft the job profile: its fields and the role-specific and technical skills it needs. Prefer skills that \
+and draft the job profile: its fields and the skills it needs, each placed in the GDO capability framework. Prefer skills that \
 already exist in the catalogue; propose a new skill only when nothing in the catalogue covers it. Every skill you \
 add must be justified by words copied exactly from the job description. Always respond with ONLY a single JSON \
 object, no prose, no markdown code fences."""
@@ -384,10 +386,11 @@ Skills the uploader already knows the role needs (keep EVERY must-have, with sou
 Skill catalogue (reuse these names exactly when one fits; existing: true):
 {_catalogue_lines(payload["catalogue"], with_capability=True)}
 
-Capability of each skill (field "capability", exactly one of these; comp_id is its C-code, or null when role-specific):
+Capability of each skill (field "capability", exactly one of these; comp_id is its C-code):
 {"; ".join(CAPABILITIES)}
-Use "{ROLE_SPECIFIC}" for the process, product and tool knowledge of this job (e.g. retailer file formats, SQL,
-Power BI); a competency for how the work is done (validation, automation, delivery, diagnosis, influence ...). Never C3.
+Pillars: {PILLAR_GUIDE}. Process, product and tool knowledge of this job (retailer file formats, ERP tools, accounting
+rules) is C4; reconciliation and output checks C1; automation, SQL and Python C2; delivery and SLAs C5;
+root-cause analysis C8; controls and SOPs C9; communication and dashboards C10. Never C3.
 
 Rules:
 - {MIN_JD_SKILLS}-{MAX_JD_SKILLS} skills in total, no duplicates; at most {MAX_CRITICAL} critical.
@@ -495,7 +498,7 @@ def _finish_jd(result, payload):
         if basic and basic["level"]:
             level = basic["level"]  # the uploader's typed level wins
         capability = _capability(item.get("capability"), item.get("comp_id"))
-        comp = capability.split(" ", 1)[0] if capability != ROLE_SPECIFIC else None
+        comp = capability.split(" ", 1)[0] if capability else None
         out.append({"skill": match["skill"] if match else name[:80], "existing": bool(match),
                     "source": "basic" if basic else "agent", "capability": capability, "comp_id": comp, "target_level": max(1, min(5, level)), "is_critical": bool(item.get("is_critical")),
                     "behavior_indicator": str(item.get("behavior_indicator") or "").strip()[:400],

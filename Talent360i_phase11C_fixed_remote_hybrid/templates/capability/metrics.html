@@ -1,6 +1,6 @@
 {% extends 'base.html' %}{% block title %}Capability Metrics{% endblock %}{% block breadcrumb %}Capability / Metrics{% endblock %}
 {% block content %}
-<div class="page-heading"><div><p class="eyebrow">GDO AI-ERA CAPABILITY FRAMEWORK · PILOT</p><h1>Capability metrics</h1>
+<div class="page-heading"><div><p class="eyebrow">GDO CAPABILITY FRAMEWORK</p><h1>Capability metrics</h1>
   <p>Cycles decided, ready rate by band, the C3 gate pass rate and assessor agreement. Separation of duties: <b>{{ m.sod_mode }}</b> mode.</p></div></div>
 <form method="get" class="lc-filters"><label>Department<select name="dept"><option value="">Whole organisation</option>{% for d in departments %}<option value="{{ d.dept_id }}" {{ 'selected' if d.dept_id == selected_dept else '' }}>{{ d.name }}</option>{% endfor %}</select></label>
   <button class="button secondary" type="submit">Filter</button></form>

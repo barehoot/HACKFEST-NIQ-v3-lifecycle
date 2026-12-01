@@ -37,8 +37,11 @@
         <a href="/employee/skills" class="{{ 'active' if request.url.path == '/employee/skills' else '' }}"><span>◈</span>My Skills &amp; TNI</a>
         <a href="/employee/career" class="{{ 'active' if request.url.path.startswith(('/employee/career', '/jobs/')) else '' }}"><span>⇄</span>Career &amp; Mobility</a>
         <a href="/employee/assessments" class="{{ 'active' if request.url.path.startswith(('/employee/assessment', '/employee/evidence')) else '' }}"><span>▣</span>Assessments</a>
+        <a href="/cap/my" class="{{ 'active' if request.url.path.startswith(('/cap/my', '/cap/cycles/')) and not request.url.path.endswith('/confirm') else '' }}"><span>◎</span>My Capability</a>
         <a href="/employee/calendar" class="{{ 'active' if request.url.path == '/employee/calendar' else '' }}"><span>◷</span>My Calendar</a>
         <a href="/employee/learning" class="{{ 'active' if request.url.path == '/employee/learning' or request.url.path.startswith(('/learning/', '/knowledge/')) else '' }}"><span>↗</span>My Training Plan</a>
+        <a href="/cap/training" class="{{ 'active' if request.url.path.startswith('/cap/training') else '' }}"><span>✚</span>Training Catalogue</a>
+        <a href="/cap/framework" class="{{ 'active' if request.url.path == '/cap/framework' else '' }}"><span>◇</span>Capability Framework</a>
       {% elif current_user.role == 'sme' %}
         <p class="finance-nav-label">GOVERNANCE</p>
         <a href="/sme/dashboard" class="{{ 'active' if request.url.path == '/sme/dashboard' else '' }}"><span>⌂</span>Dashboard</a>
@@ -47,15 +50,20 @@
         <a href="/sme/questions" class="{{ 'active' if request.url.path.startswith('/sme/questions') else '' }}"><span>◷</span>Review Queue</a>
         <a href="/sme/bank" class="{{ 'active' if request.url.path == '/sme/bank' else '' }}"><span>▤</span>Question Bank</a>
         <a href="/sme/coding" class="{{ 'active' if request.url.path.startswith('/sme/coding') else '' }}"><span>⌨</span>Coding Challenges</a>
+        <a href="/cap/items" class="{{ 'active' if request.url.path.startswith('/cap/items') else '' }}"><span>✎</span>Capability Items</a>
         <a href="/scheduler/schedule" class="{{ 'active' if request.url.path.startswith('/scheduler') else '' }}"><span>◷</span>Schedule &amp; Calendar</a>
         <a href="/sme/assessment-reviews" class="{{ 'active' if request.url.path.startswith('/sme/assessment-reviews') else '' }}"><span>◎</span>Assessment Reviews</a>
         <a href="/sme/approved" class="{{ 'active' if request.url.path == '/sme/approved' else '' }}"><span>✓</span>Approved</a>
+        <a href="/cap/my" class="{{ 'active' if request.url.path.startswith(('/cap/my', '/cap/cycles/')) and not request.url.path.endswith('/confirm') else '' }}"><span>◎</span>My Capability</a>
+        <a href="/cap/framework" class="{{ 'active' if request.url.path == '/cap/framework' else '' }}"><span>◇</span>Capability Framework</a>
       {% elif current_user.role == 'scheduler' %}
         <p class="finance-nav-label">ASSESSMENT OPS</p>
         <a href="/scheduler/dashboard" class="{{ 'active' if request.url.path == '/scheduler/dashboard' else '' }}"><span>⌂</span>Dashboard</a>
         <a href="/scheduler/blueprint" class="{{ 'active' if request.url.path == '/scheduler/blueprint' else '' }}"><span>◇</span>Blueprint</a>
         <a href="/scheduler/schedule" class="{{ 'active' if request.url.path == '/scheduler/schedule' else '' }}"><span>◷</span>Schedule &amp; Calendar</a>
         <a href="/scheduler/assignments" class="{{ 'active' if request.url.path == '/scheduler/assignments' else '' }}"><span>▦</span>Assignments</a>
+        <a href="/cap/my" class="{{ 'active' if request.url.path.startswith(('/cap/my', '/cap/cycles/')) and not request.url.path.endswith('/confirm') else '' }}"><span>◎</span>My Capability</a>
+        <a href="/cap/framework" class="{{ 'active' if request.url.path == '/cap/framework' else '' }}"><span>◇</span>Capability Framework</a>
       {% elif current_user.role == 'manager' %}
         <p class="finance-nav-label">TEAM ANALYTICS</p>
         <a href="/manager/dashboard" class="{{ 'active' if request.url.path == '/manager/dashboard' else '' }}"><span>⌂</span>Dashboard</a>
@@ -64,18 +72,26 @@
         <a href="/manager/skill-matrix" class="{{ 'active' if request.url.path == '/manager/skill-matrix' else '' }}"><span>▦</span>Skill Matrix</a>
         <a href="/manager/assessments" class="{{ 'active' if request.url.path == '/manager/assessments' else '' }}"><span>▣</span>Assessments</a>
         <a href="/manager/skill-gaps" class="{{ 'active' if request.url.path == '/manager/skill-gaps' else '' }}"><span>△</span>Skill Gaps</a>
+        <a href="/cap/cycles" class="{{ 'active' if request.url.path == '/cap/cycles' else '' }}"><span>▣</span>Capability Cycles</a>
+        <a href="/cap/heatmap" class="{{ 'active' if request.url.path == '/cap/heatmap' else '' }}"><span>▦</span>Capability Heatmap</a>
         <a href="/manager/learning" class="{{ 'active' if request.url.path == '/manager/learning' or request.url.path.startswith(('/learning/', '/knowledge/')) else '' }}"><span>↗</span>Learning &amp; TNI</a>
         <a href="/manager/training" class="{{ 'active' if request.url.path == '/manager/training' else '' }}"><span>✚</span>Assign Training</a>
         <a href="/manager/validations" class="{{ 'active' if request.url.path.startswith('/manager/validations') else '' }}"><span>✓</span>Validation Queue</a>
         <a href="/manager/promotions" class="{{ 'active' if request.url.path.startswith('/manager/promotions') else '' }}"><span>▲</span>Promotion Readiness</a>
         <a href="/talent" class="{{ 'active' if request.url.path.startswith(('/talent', '/jobs/')) else '' }}"><span>⇄</span>Talent Pool</a>
         <a href="/manager/reports" class="{{ 'active' if request.url.path == '/manager/reports' else '' }}"><span>▤</span>Reports</a>
+        <a href="/cap/framework" class="{{ 'active' if request.url.path == '/cap/framework' else '' }}"><span>◇</span>Capability Framework</a>
+        <a href="/cap/training" class="{{ 'active' if request.url.path.startswith('/cap/training') else '' }}"><span>✚</span>Training Catalogue</a>
+        <a href="/cap/my" class="{{ 'active' if request.url.path.startswith(('/cap/my', '/cap/cycles/')) and not request.url.path.endswith('/confirm') else '' }}"><span>◎</span>My Capability</a>
         <p class="finance-nav-label">ORGANISATION</p>
         <a href="/org/job-profiles" class="{{ 'active' if request.url.path.startswith('/org/job-profiles') else '' }}"><span>◫</span>Job Profiles &amp; Skills</a>
       {% elif current_user.role == 'leader' %}
         <p class="finance-nav-label">EXECUTIVE INSIGHTS</p>
         <a href="/leader/dashboard" class="{{ 'active' if request.url.path == '/leader/dashboard' else '' }}"><span>⌂</span>Overview</a>
         <a href="/leader/performance" class="{{ 'active' if request.url.path == '/leader/performance' else '' }}"><span>◐</span>Performance</a>
+        <a href="/cap/cycles" class="{{ 'active' if request.url.path == '/cap/cycles' else '' }}"><span>▣</span>Capability Cycles</a>
+        <a href="/cap/heatmap" class="{{ 'active' if request.url.path == '/cap/heatmap' else '' }}"><span>▦</span>Capability Heatmap</a>
+        <a href="/cap/metrics" class="{{ 'active' if request.url.path == '/cap/metrics' else '' }}"><span>◔</span>Capability Metrics</a>
         <a href="/people" class="{{ 'active' if request.url.path.startswith('/people') else '' }}"><span>♙</span>People</a>
         <a href="/leader/probation" class="{{ 'active' if request.url.path == '/leader/probation' else '' }}"><span>P</span>Probation</a>
         <a href="/leader/reports" class="{{ 'active' if request.url.path == '/leader/reports' or request.url.path.startswith('/learning/') else '' }}"><span>▤</span>Organisation Report</a>
@@ -89,11 +105,18 @@
         <p class="finance-nav-label">ORGANISATION</p>
         <a href="/org/job-profiles" class="{{ 'active' if request.url.path.startswith('/org/job-profiles') else '' }}"><span>◫</span>Job Profiles &amp; Skills</a>
         <a href="/org/onboard" class="{{ 'active' if request.url.path.startswith('/org/onboard') else '' }}"><span>✚</span>Onboard a Job Profile</a>
+        <a href="/org/jd" class="{{ 'active' if request.url.path.startswith('/org/jd') else '' }}"><span>⇪</span>JD Upload to Skills</a>
+        <a href="/cap/framework" class="{{ 'active' if request.url.path == '/cap/framework' else '' }}"><span>◇</span>Capability Framework</a>
+        <a href="/cap/training" class="{{ 'active' if request.url.path.startswith('/cap/training') else '' }}"><span>✚</span>Training Catalogue</a>
+        <a href="/cap/my" class="{{ 'active' if request.url.path.startswith(('/cap/my', '/cap/cycles/')) and not request.url.path.endswith('/confirm') else '' }}"><span>◎</span>My Capability</a>
       {% elif current_user.role == 'hr' %}
         <p class="finance-nav-label">PEOPLE OPERATIONS</p>
         <a href="/hr/dashboard" class="{{ 'active' if request.url.path == '/hr/dashboard' else '' }}"><span>⌂</span>Dashboard</a>
         <a href="/people" class="{{ 'active' if request.url.path.startswith('/people') else '' }}"><span>♙</span>People by Manager</a>
         <a href="/leader/probation" class="{{ 'active' if request.url.path == '/leader/probation' else '' }}"><span>P</span>Probation Tracker</a>
+        <a href="/cap/cycles" class="{{ 'active' if request.url.path == '/cap/cycles' else '' }}"><span>▣</span>Capability Cycles</a>
+        <a href="/cap/heatmap" class="{{ 'active' if request.url.path == '/cap/heatmap' else '' }}"><span>▦</span>Capability Heatmap</a>
+        <a href="/cap/metrics" class="{{ 'active' if request.url.path == '/cap/metrics' else '' }}"><span>◔</span>Capability Metrics</a>
         <a href="/org/people" class="{{ 'active' if request.url.path == '/org/people' else '' }}"><span>⌗</span>HR Attributes</a>
         <a href="/talent" class="{{ 'active' if request.url.path.startswith(('/talent', '/jobs/')) else '' }}"><span>⇄</span>Talent Pool</a>
         <a href="/org/jobs" class="{{ 'active' if request.url.path.startswith('/org/jobs') else '' }}"><span>▣</span>Internal Jobs</a>
@@ -101,6 +124,10 @@
         <a href="/org/onboard" class="{{ 'active' if request.url.path.startswith('/org/onboard') else '' }}"><span>✚</span>Onboard a Job Profile</a>
         <a href="/org/job-profiles" class="{{ 'active' if request.url.path.startswith('/org/job-profiles') else '' }}"><span>◫</span>Job Profiles &amp; Verticals</a>
         <a href="/org/skills" class="{{ 'active' if request.url.path.startswith('/org/skills') else '' }}"><span>◈</span>Skill Catalogue</a>
+        <a href="/org/jd" class="{{ 'active' if request.url.path.startswith('/org/jd') else '' }}"><span>⇪</span>JD Upload to Skills</a>
+        <a href="/cap/framework" class="{{ 'active' if request.url.path == '/cap/framework' else '' }}"><span>◇</span>Capability Framework</a>
+        <a href="/cap/training" class="{{ 'active' if request.url.path.startswith('/cap/training') else '' }}"><span>✚</span>Training Catalogue</a>
+        <a href="/cap/my" class="{{ 'active' if request.url.path.startswith(('/cap/my', '/cap/cycles/')) and not request.url.path.endswith('/confirm') else '' }}"><span>◎</span>My Capability</a>
       {% elif current_user.role == 'admin' %}
         <p class="finance-nav-label">GOVERNANCE</p>
         <a href="/admin/dashboard" class="{{ 'active' if request.url.path == '/admin/dashboard' else '' }}"><span>⌂</span>Dashboard</a>
@@ -114,26 +141,20 @@
         <a href="/org/jobs" class="{{ 'active' if request.url.path.startswith('/org/jobs') else '' }}"><span>▣</span>Internal Jobs</a>
         <a href="/admin/roles" class="{{ 'active' if request.url.path == '/admin/roles' else '' }}"><span>◫</span>Roles &amp; Access</a>
         <a href="/org/skills" class="{{ 'active' if request.url.path.startswith('/org/skills') else '' }}"><span>◈</span>Skill Catalogue</a>
+        <a href="/org/jd" class="{{ 'active' if request.url.path.startswith('/org/jd') else '' }}"><span>⇪</span>JD Upload to Skills</a>
+        <a href="/cap/framework" class="{{ 'active' if request.url.path == '/cap/framework' else '' }}"><span>◇</span>Capability Framework</a>
+        <a href="/cap/training" class="{{ 'active' if request.url.path.startswith('/cap/training') else '' }}"><span>✚</span>Training Catalogue</a>
+        <a href="/cap/items" class="{{ 'active' if request.url.path.startswith('/cap/items') else '' }}"><span>✎</span>Capability Items</a>
+        <a href="/cap/cycles" class="{{ 'active' if request.url.path == '/cap/cycles' else '' }}"><span>▣</span>Capability Cycles</a>
+        <a href="/cap/heatmap" class="{{ 'active' if request.url.path == '/cap/heatmap' else '' }}"><span>▦</span>Capability Heatmap</a>
+        <a href="/cap/metrics" class="{{ 'active' if request.url.path == '/cap/metrics' else '' }}"><span>◔</span>Capability Metrics</a>
         <a href="/admin/assessments" class="{{ 'active' if request.url.path == '/admin/assessments' else '' }}"><span>▣</span>Assessments</a>
         <a href="/admin/questions" class="{{ 'active' if request.url.path == '/admin/questions' or request.url.path.startswith('/sme/questions') else '' }}"><span>▤</span>Questions</a>
         <a href="/admin/reports" class="{{ 'active' if request.url.path == '/admin/reports' else '' }}"><span>▥</span>Reports</a>
         <a href="/admin/settings" class="{{ 'active' if request.url.path == '/admin/settings' else '' }}"><span>⚙</span>Settings</a>
         <a href="/admin/audit" class="{{ 'active' if request.url.path == '/admin/audit' else '' }}"><span>⌁</span>Audit & Runs</a>
         <a href="/admin/budget" class="{{ 'active' if request.url.path == '/admin/budget' else '' }}"><span>◷</span>Token Budget</a>
-      {% endif %}
-      <p class="finance-nav-label">CAPABILITY (AI ERA)</p>
-      <a href="/cap/my" class="{{ 'active' if request.url.path.startswith('/cap/my') or (request.url.path.startswith('/cap/cycles') and current_user.role in ('employee', 'sme', 'scheduler')) else '' }}"><span>◎</span>My Capability</a>
-      {% if current_user.role in ('manager', 'leader', 'hr', 'admin') %}
-      <a href="/cap/cycles" class="{{ 'active' if request.url.path == '/cap/cycles' else '' }}"><span>▣</span>Capability Cycles</a>
-      <a href="/cap/heatmap" class="{{ 'active' if request.url.path == '/cap/heatmap' else '' }}"><span>▦</span>Capability Heatmap</a>
-      {% endif %}
-      <a href="/cap/framework" class="{{ 'active' if request.url.path == '/cap/framework' else '' }}"><span>◇</span>Framework &amp; Bands</a>
-      {% if current_user.role in ('sme', 'admin') %}
-      <a href="/cap/items" class="{{ 'active' if request.url.path.startswith('/cap/items') else '' }}"><span>✎</span>Capability Items</a>
-      {% endif %}
-      {% if current_user.role in ('leader', 'hr', 'admin') %}
-      <a href="/cap/metrics" class="{{ 'active' if request.url.path == '/cap/metrics' else '' }}"><span>◔</span>Capability Metrics</a>
-      <a href="/org/jd" class="{{ 'active' if request.url.path.startswith('/org/jd') else '' }}"><span>⇪</span>JD Upload to Skills</a>
+        <a href="/cap/my" class="{{ 'active' if request.url.path.startswith(('/cap/my', '/cap/cycles/')) and not request.url.path.endswith('/confirm') else '' }}"><span>◎</span>My Capability</a>
       {% endif %}
     </nav>
 

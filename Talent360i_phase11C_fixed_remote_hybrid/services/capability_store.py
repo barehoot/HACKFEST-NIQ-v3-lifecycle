@@ -1,4 +1,4 @@
-"""DDL and data access for the GDO AI-era capability framework (the only writer to these tables).
+"""DDL and data access for the GDO capability framework (the only writer to these tables).
 
 Reference data (loaded from data/capability/*.json by scripts/seed_capability.py, versioned by
 framework_id -- a recalibration loads a new framework, it never edits the old rows):

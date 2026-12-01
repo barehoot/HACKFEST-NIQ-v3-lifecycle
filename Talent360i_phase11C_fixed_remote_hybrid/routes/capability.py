@@ -1,5 +1,6 @@
-"""GDO AI-era capability framework: bands, capability cycles (Tier 1, Tier 2 interview, assessor
-confirmation, decision), the scorecard, team heatmap, leader metrics and the SME item queue.
+"""GDO capability framework: grades, capability cycles (Tier 1 with work tasks, Tier 2 interview,
+assessor confirmation, decision), the scorecard, team heatmap, leader metrics, the SME item queue
+and the capability training catalogue.
 
 Who can do what (enforced again in services/capability.py):
   manager (own reports), leader, hr, admin   set a person's band, start / cancel a cycle, see the heatmap
@@ -17,7 +18,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
 from domain import governance
-from services import api_client, auth, capability, db, lifecycle_store, role_grants, security
+from services import api_client, auth, capability, capability_training, db, lifecycle_store, role_grants, security
 from services import capability_store as store
 from services.backend_api import BackendAPIError
 from services.capability_store import CapabilityError
@@ -167,14 +168,21 @@ async def cap_tier1_submit(request: Request, cycle_id: str, user: dict = Depends
             row = key[5:]
             if row.isdigit():
                 flags.append({"row": int(row), "col": security.clean_form_text(value, 20)})
+    # Part C work tasks: the text / code is kept as typed (indentation matters); length-capped in the service.
+    work = {}
+    for key, value in form.items():
+        if key.startswith("work_") and not key.startswith("work_lang_"):
+            task_id = security.clean_form_text(key[5:], 20)
+            work[task_id] = {"text": str(value or ""), "language": security.clean_form_text(form.get(f"work_lang_{task_id}"), 20)}
     try:
         integrity = {"away": security.clean_form_text(form.get("integrity_away"), 6),
                      "blocked_copy_paste": security.clean_form_text(form.get("integrity_paste"), 6)}
-        _guard(lambda: capability.submit_tier1(security.clean_form_text(cycle_id, 40), answers, flags[:100], user, integrity))
+        _guard(lambda: capability.submit_tier1(security.clean_form_text(cycle_id, 40), answers, flags[:100], user, integrity,
+                                               work=dict(list(work.items())[:4])))
     except CapabilityError as exc:
         flash(request, str(exc))
         return RedirectResponse(f"/cap/cycles/{security.clean_form_text(cycle_id, 40)}", status_code=303)
-    flash(request, "Tier 1 submitted. Next: the Tier 2 interview, one competency at a time.")
+    flash(request, "Tier 1 and your work tasks are submitted. Next: the Tier 2 interview, one competency at a time.")
     return RedirectResponse(f"/cap/cycles/{security.clean_form_text(cycle_id, 40)}", status_code=303)
 
 
@@ -313,6 +321,44 @@ def cap_framework(request: Request, user: dict = Depends(auth.require_user)):
         raise HTTPException(_error_status(exc), str(exc)) from None
     return render(request, "capability/framework.html", fw=fw, comps=store.competencies(fw["framework_id"]),
                   bands=store.bands(fw["framework_id"]), expectations=store.all_expectations(fw["framework_id"]))
+
+
+# ---------------------------------------------------------------------------
+# Capability training catalogue (generated from the framework)
+# ---------------------------------------------------------------------------
+
+@router.get("/cap/training")
+def cap_training(request: Request, comp: str = "", tier: str = "", user: dict = Depends(auth.require_user)):
+    comp = comp if comp in {f"C{n}" for n in range(1, 13)} else ""
+    tier = tier if tier in ("F", "P", "A") else ""
+    try:
+        fw = store.require_framework()
+    except CapabilityError as exc:
+        raise HTTPException(_error_status(exc), str(exc)) from None
+    if not capability_training.courses():
+        capability_training.generate(fw["framework_id"])  # first visit on a database seeded before the catalogue existed
+    listed = capability_training.courses(comp or None, tier or None)
+    return render(request, "capability/training.html", groups=capability_training.by_pillar(listed), total=len(listed),
+                  comps=store.competencies(fw["framework_id"]), tiers=capability_training.TIERS, comp=comp, tier=tier,
+                  mine=capability_training.recommended(user["id"]), band=store.get_band(user["id"]), notice=pop_flash(request))
+
+
+@router.get("/cap/training/{course_id}")
+def cap_training_course(request: Request, course_id: str, user: dict = Depends(auth.require_user)):
+    course = capability_training.get_course(security.clean_form_text(course_id, 20))
+    if not course:
+        raise HTTPException(404, "Course not found")
+    return render(request, "capability/course.html", course=course)
+
+
+@router.post("/cap/training/regenerate")
+def cap_training_regenerate(request: Request, csrf_token: Annotated[str, Form()] = "",
+                            user: dict = Depends(auth.require_role("admin", "hr", "leader"))):
+    security.validate_csrf(request, csrf_token)
+    capability_training.generate()
+    governance.record_audit(user["id"], user["role"], "cap_training_generated", "/cap/training")
+    flash(request, "The training catalogue is up to date with the active framework.")
+    return RedirectResponse("/cap/training", status_code=303)
 
 
 # ---------------------------------------------------------------------------

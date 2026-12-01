@@ -76,7 +76,6 @@ namespace Talent360i
             psi.RedirectStandardError = true;
             psi.EnvironmentVariables["TALENT360_PORTAL_PORT"] = portalPort.ToString();
             psi.EnvironmentVariables["TALENT360_API_PORT"] = apiPort.ToString();
-            psi.EnvironmentVariables["TALENT360_PILOT"] = "1";
             psi.EnvironmentVariables["PYTHONUTF8"] = "1";
             psi.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
             psi.EnvironmentVariables["PYTHONNOUSERSITE"] = "1";

@@ -1,7 +1,7 @@
 {% extends 'base.html' %}{% block title %}Capability Framework{% endblock %}{% block breadcrumb %}Capability / Framework{% endblock %}
 {% block content %}
 <div class="page-heading"><div><p class="eyebrow">{{ fw.framework_id }} · {{ fw.source }}</p><h1>{{ fw.name }}</h1>
-  <p>12 competencies in 5 clusters, two tracks: specialist grades B2, B3, B4, P5, P6, P7 and managerial grades M5, M6, M7. Gold outline = DEEP (the grade owns the call, tested live, every skill 3+). C3 is a pass / fail gate at every grade. Job profiles also carry <b>role-specific &amp; technical</b> skills (the process and tool knowledge of one job); every other skill maps to one of these competencies.</p></div></div>
+  <p>12 competencies in 5 clusters, two tracks: specialist grades B2, B3, B4, P5, P6, P7 and managerial grades M5, M6, M7. Gold outline = DEEP (the grade owns the call, tested live, every skill 3+). C3 is a pass / fail gate at every grade. Every skill in every job profile sits in one of the five pillars below and maps to one of these competencies; a job's process and tool knowledge is C4.</p></div></div>
 
 <section class="lc-section lc-card"><div class="lc-card-head"><div><h2>Expected proficiency by competency and band</h2></div></div>
   <div class="table-wrap"><table class="cap-heatmap framework"><thead><tr><th>Competency</th>{% for b in bands %}<th title="{{ b.title }}">{{ b.band_id }}</th>{% endfor %}</tr></thead><tbody>

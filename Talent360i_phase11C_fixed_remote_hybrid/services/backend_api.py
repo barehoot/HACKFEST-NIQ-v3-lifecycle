@@ -191,6 +191,11 @@ class BackendAPI:
         return self.request("POST", self._endpoint("code_review", "/api/code-review"),
                             body={"challenge": challenge, "code": code, "language": language})
 
+    def written_review(self, task: dict, text: str):
+        """Agent 4 written-work reviewer: a capability work task scored against its rubric and level anchors."""
+        return self.request("POST", self._endpoint("written_review", "/api/written-review"),
+                            body={"task": task, "text": text}, timeout=max(self.timeout, 90))
+
     def resume_skills(self, file_bytes: bytes, filename: str, skills: list[str]):
         """Agent 8 (resume mode): claimed levels for these skills, each quoting the CV. The CV is not kept."""
         return self.upload_resume(file_bytes, filename, max_items=None, endpoint="resume-skills",

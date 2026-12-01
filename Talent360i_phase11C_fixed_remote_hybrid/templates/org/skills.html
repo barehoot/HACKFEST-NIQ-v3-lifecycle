@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% from 'partials/capability.html' import cap_chip, cap_select %}
+{% from 'partials/capability.html' import cap_chip, cap_select, pillar_heading %}
 {% block title %}Skill Catalogue{% endblock %}
 {% block breadcrumb %}{{ current_user.role_label }} / Skill Catalogue{% endblock %}
 {% block content %}
@@ -30,7 +30,7 @@
           <ol class="level-list">{% for i in p.indicators %}<li><b>L{{ loop.index }}</b> {{ i }}</li>{% endfor %}</ol></details>{% endif %}
         <form method="post" action="/org/skills/suggestions/{{ s.suggestion_id }}/accept" class="lc-form rec-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <div class="row"><label>Name <input name="skill" maxlength="80" value="{{ s.skill }}"></label>
-            {{ cap_select('capability', p.capability, capability_options) }}</div>
+            {{ cap_select('capability', p.capability, capability_groups, 'Competency') }}</div>
           <div class="actions"><button class="button" type="submit">Add to catalogue</button>
             <button class="btn-ghost" type="submit" formaction="/org/skills/suggestions/{{ s.suggestion_id }}/dismiss">Dismiss</button></div></form>
       </div>
@@ -45,8 +45,8 @@
     <form method="post" action="/org/skills" class="lc-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div class="row"><label>Skill <input name="skill" maxlength="80" required placeholder="e.g. Process Mining"></label>
         <label>Vertical <select name="tower"><option value="">Cross-vertical</option>{% for v in verticals %}<option value="{{ v.code }}" {{ 'selected' if selected_tower == v.code }}>{{ v.code }}</option>{% endfor %}</select></label>
-        {{ cap_select('capability', '', capability_options) }}</div>
-      <p class="hint">Capability: a GDO competency (C1–C12) for how the work is done, or <i>Role-specific &amp; Technical</i> for the process and tool knowledge of a job.</p>
+        {{ cap_select('capability', '', capability_groups, 'Competency') }}</div>
+      <p class="hint">Every skill sits in one of the five capability pillars. A job's process, product and tool knowledge is C4; leave it on “Place from the skill name” to let the portal place it.</p>
       {% for n in range(1, 6) %}
       <label>L{{ n }} behaviour <input name="l{{ n }}" maxlength="300" placeholder="{{ generic.get(n, '') }}"></label>
       {% endfor %}
@@ -55,12 +55,12 @@
 </section>
 
 <section class="lc-section">
-  <div class="section-heading"><div><h2>Catalogue ({{ total }})</h2><p>How many job profiles require each skill, and how many as critical.</p></div>
+  <div class="section-heading"><div><h2>Catalogue ({{ total }})</h2><p>Grouped by capability pillar. How many job profiles require each skill, and how many as critical.</p></div>
     <nav class="pill-row" aria-label="Vertical filter"><a href="/org/skills" class="{{ 'selected' if not selected_tower }}">All</a>{% for v in verticals %}<a href="/org/skills?tower={{ v.code }}" class="{{ 'selected' if selected_tower == v.code }}">{{ v.code }}</a>{% endfor %}</nav></div>
-  {% for tower, skills in groups.items() %}
-  <article class="lc-card" style="margin-bottom:14px"><h2>{{ tower }} <small class="muted">· {{ skills|length }} skill(s)</small></h2>
-    <div class="table-wrap"><table><thead><tr><th>Skill</th><th>Capability</th><th>Required by</th><th>Levels</th></tr></thead><tbody>
-      {% for k in skills %}<tr><td><b>{{ k.skill }}</b><small>{{ k.skill_id }}</small></td><td>{{ cap_chip(k.capability) }}</td>
+  {% for p in groups %}
+  <article class="lc-card" style="margin-bottom:14px">{{ pillar_heading(p, p.skills|length) }}
+    <div class="table-wrap"><table><thead><tr><th>Skill</th><th>Competency</th><th>Vertical</th><th>Required by</th><th>Levels</th></tr></thead><tbody>
+      {% for k in p.skills %}<tr><td><b>{{ k.skill }}</b><small>{{ k.skill_id }}</small></td><td>{{ cap_chip(k.capability) }}</td><td>{{ k.tower or 'Cross-vertical' }}</td>
         <td>{% if k.roles %}{{ k.roles }} role(s){% if k.critical_in %} · <span class="badge warning">{{ k.critical_in }} critical</span>{% endif %}{% else %}<span class="muted">Not used yet</span>{% endif %}</td>
         <td><details class="lc-disclosure"><summary>L1–L5</summary><ol class="level-list">{% for n in range(1, 6) %}<li><b>L{{ n }}</b> {{ k['l' ~ n ~ '_indicator'] or '—' }}</li>{% endfor %}</ol></details></td></tr>{% endfor %}
     </tbody></table></div></article>

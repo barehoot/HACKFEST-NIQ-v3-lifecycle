@@ -1,13 +1,15 @@
 """
 seed_capability.py
 
-Loads the GDO AI-era capability framework (data/capability/gdo_capability_2026_10.json) into the
+Loads the GDO capability framework (data/capability/gdo_capability_2026_10.json) into the
 capability tables, in one transaction, after validating it. Idempotent by framework_id: running it
 again writes nothing; a NEW framework_id (a recalibration) supersedes the active one.
 
 Also loads the Tier 1 starter items (data/capability/starter_items.json): a small, labelled set of
 policy, SJT and knowledge items so the C3 gate and Tier 1 work on day one. SMEs add and approve
-more through the Capability Items queue.
+more through the Capability Items queue. Then every skill is placed in its pillar / competency and
+the capability training catalogue is generated from the framework (services/capability_training.py).
+Work tasks (data/capability/work_tasks.json) are read when a cycle starts.
 
     python scripts/seed_capability.py                 # load the default seed + starter items
     python scripts/seed_capability.py path/to/seed.json --no-activate
@@ -139,12 +141,22 @@ def load(path: Path = DEFAULT_SEED, *, activate: bool = True, starter_items: boo
     if starter_items and STARTER_ITEMS.exists():
         load_starter_items()
     apply_capability_taxonomy()
+    generate_training_catalogue()
     return doc["framework_id"]
 
 
+def generate_training_catalogue() -> int:
+    """36 capability courses (C1-C12 x Foundation / Practitioner / Expert) from the active framework,
+    mapped to the catalogue skills of each competency. Idempotent per framework."""
+    _services()
+    from services import capability_training  # noqa: E402
+
+    return capability_training.generate()
+
+
 def apply_capability_taxonomy() -> int:
-    """Every skill's capability becomes a GDO competency (C1-C12) or Role-specific & Technical,
-    replacing the dataset's old skill families. Idempotent."""
+    """Every skill's capability becomes its GDO pillar competency (C1-C12), replacing the dataset's
+    old skill families. Idempotent."""
     store = _services()
     from services import capability_taxonomy, db  # noqa: E402
 

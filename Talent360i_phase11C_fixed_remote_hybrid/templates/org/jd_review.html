@@ -1,5 +1,5 @@
 {% extends 'base.html' %}{% set i = d.intake %}
-{% from 'partials/capability.html' import cap_chip, cap_select %}
+{% from 'partials/capability.html' import cap_chip, cap_select, pillar_heading %}
 {% block title %}JD · {{ i.role_name or i.file_name }}{% endblock %}{% block breadcrumb %}{{ current_user.role_label }} / JD upload / Review{% endblock %}
 {% block content %}
 {% set editable = i.status in ('draft', 'returned') %}
@@ -51,16 +51,16 @@
     <article class="lc-card lc-section">
       <div class="lc-card-head"><div><h2>Skills ({{ d.skills|length }})</h2>
         <p>{% if editable %}Keep the ticked skills, edit their level, capability, criticality and behaviour, then save. Unticked skills are dismissed.{% else %}The skills as they were reviewed.{% endif %}
-          <b>Role-specific &amp; technical</b> skills are this job's process and tool knowledge; <b>capability skills</b> map to the GDO competencies C1–C12.</p></div>
+          Each skill sits in one of the five capability pillars and its competency (C1–C12).</p></div>
         {% if editable %}<form method="post" action="/org/jd/{{ i.intake_id }}/redraft" data-busy-label="Agent 8 is redrafting…"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn-ai" type="submit">✦ Redraft</button></form>{% endif %}
       </div>
 
       {% if editable %}<form method="post" action="/org/jd/{{ i.intake_id }}/review" class="pitch-form jd-review-form" id="review-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% endif %}
-      {% for key, title in [('role_specific', 'Role-specific & technical skills'), ('competency', 'Capability skills · GDO competencies')] %}
-        <h3 class="cap-group-h">{{ title }} <small class="muted">({{ grouped[key]|length }})</small></h3>
+      {% for p in grouped %}
+        {{ pillar_heading(p, p.skills|length) }}
         <div class="pitch-list">
-        {% for s in grouped[key] %}
+        {% for s in p.skills %}
           <fieldset class="pitch jd-skill status-{{ s.status }}">
             <legend class="visually-hidden">{{ s.skill }}</legend>
             {% if editable %}<input type="hidden" name="skill_ids" value="{{ s.draft_skill_id }}">{% endif %}
@@ -82,7 +82,7 @@
             {% if editable %}
             <div class="pitch-fields">
               <label>Target<select name="level_{{ s.draft_skill_id }}">{% for n in range(1, 6) %}<option value="{{ n }}" {{ 'selected' if n == s.target_level }}>L{{ n }}</option>{% endfor %}</select></label>
-              {{ cap_select('capability_' ~ s.draft_skill_id, s.capability, capability_options) }}
+              {{ cap_select('capability_' ~ s.draft_skill_id, s.capability, capability_groups, 'Competency') }}
               <label class="check"><input type="checkbox" name="critical_{{ s.draft_skill_id }}" value="1" {{ 'checked' if s.is_critical }}> Critical</label>
               <label class="pitch-behaviour">Behaviour at the target level <span class="hint">15+ characters</span>
                 <textarea name="behavior_{{ s.draft_skill_id }}" maxlength="400" rows="2">{{ s.behavior_indicator }}</textarea></label>
@@ -93,9 +93,9 @@
             <p class="pitch-why">L{{ s.target_level }}{{ ' · critical' if s.is_critical }} · {{ s.behavior_indicator or '—' }}</p>
             {% endif %}
           </fieldset>
-        {% else %}<div class="lc-empty">None.</div>{% endfor %}
+        {% endfor %}
         </div>
-      {% endfor %}
+      {% else %}<div class="lc-empty">No skills drafted yet. Redraft or add one by hand.</div>{% endfor %}
       {% if editable %}
         <div class="actions jd-actions">
           <button class="button secondary" type="submit">Save review</button>
@@ -110,7 +110,7 @@
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <div class="row"><label>Skill<input name="skill" required maxlength="80"></label>
             <label>Target<select name="target_level">{% for l in range(1, 6) %}<option value="{{ l }}" {{ 'selected' if l == 3 else '' }}>L{{ l }}</option>{% endfor %}</select></label>
-            {{ cap_select('capability', '', capability_options) }}</div>
+            {{ cap_select('capability', '', capability_groups, 'Competency') }}</div>
           <label>Behaviour at the target level <span class="hint">15+ characters</span><input name="behavior_indicator" maxlength="400"></label>
           <label class="check"><input type="checkbox" name="is_critical" value="1"> Critical</label>
           <div class="actions"><button class="button secondary" type="submit">Add and accept</button></div>

@@ -7,7 +7,10 @@ Python install and no internet on the pilot laptop (the AI steps need the NIQ CI
 the NIQ network or VPN).
 
     powershell -ExecutionPolicy Bypass -File deploy\windows\build_windows.ps1 `
-        -UnlockPassword "..." -DemoPassword "..." -SyntheticPassword "..." -LeadPassword "..."
+        -UnlockPassword "..." -DemoPassword "..." -SyntheticPassword "..."
+
+New employees, departments and job profiles are created on the laptop from the admin account
+(Admin -> Users, JD upload); the package ships no separate pilot department or account.
 
 Writes:
   dist\Talent360i\            the app folder exactly as it is installed
@@ -19,16 +22,17 @@ param(
     [Parameter(Mandatory = $true)][string]$UnlockPassword,
     [Parameter(Mandatory = $true)][string]$DemoPassword,
     [Parameter(Mandatory = $true)][string]$SyntheticPassword,
-    [Parameter(Mandatory = $true)][string]$LeadPassword,
     [int]$PeriodDays = 21,
-    [string]$PythonVersion = "3.12.10"
+    [string]$PythonVersion = "3.12.10",
+    # Staging folder under dist\ (pick another name while a copy is running from dist\Talent360i).
+    [string]$StageName = "Talent360i"
 )
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $Root = (Resolve-Path "$PSScriptRoot\..\..").Path
 $Build = Join-Path $Root "build"
 $DistRoot = Join-Path $Root "dist"
-$Dist = Join-Path $DistRoot "Talent360i"
+$Dist = Join-Path $DistRoot $StageName
 $Csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 function Step($msg) { Write-Host "==> $msg" -ForegroundColor Cyan }
 
@@ -97,7 +101,6 @@ TALENT360_BACKEND_TOKEN=$token
 TALENT360_DEBUG=true
 TALENT360_DEMO_PASSWORD=$DemoPassword
 TALENT360_SYNTHETIC_PASSWORD=$SyntheticPassword
-TALENT360_PILOT_LEAD_PASSWORD=$LeadPassword
 LLM_TIMEOUT_SECONDS=60
 "@, $utf8)
 [IO.File]::WriteAllText((Join-Path $Dist "Talent360i_phase11C_fixed_remote_hybrid\.env"), @"

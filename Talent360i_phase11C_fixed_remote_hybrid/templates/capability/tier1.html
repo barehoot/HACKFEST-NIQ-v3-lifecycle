@@ -2,7 +2,7 @@
 {% block title %}Tier 1 · {{ c.target_band }}{% endblock %}{% block breadcrumb %}Capability / Tier 1{% endblock %}
 {% block content %}
 <div class="page-heading"><div><p class="eyebrow">{{ c.cap_cycle_id }} · TIER 1 · TARGET {{ c.target_band }}</p><h1>Tier 1 · online test</h1>
-  <p>Three parts: knowledge and situational-judgement questions, the C3 Responsible-AI gate (pass / fail), and a seeded-error data pack. Scores are worked out arithmetically, no AI. Submit once.</p></div></div>
+  <p>Knowledge and situational-judgement questions, the C3 Responsible-AI gate (pass / fail), a seeded-error data pack, and two work tasks (a written communication and a coding problem) at your grade's expected level. Parts A and B are scored arithmetically, no AI; Agent 4 reviews Part C and the assessor confirms. Submit once.</p></div></div>
 
 <div class="proctor-bar" role="status"><b>Integrity</b><span class="pb-note">Work on your own, without AI tools or other people. Copy and paste are blocked; leaving this page is counted and recorded with your answers.</span>
   <span class="pb-item">Left the page: <b id="t1-away">0</b></span></div>
@@ -35,6 +35,27 @@
   </section>
   {% endif %}
 
+  {% if paper.tasks %}
+  <section class="lc-section lc-card"><div class="lc-card-head"><div><h2>Part C · work tasks ({{ paper.tasks|length }})</h2>
+    <p>Assigned automatically for grade {{ c.target_band }}, at the level the capability matrix expects. Agent 4 reviews your work against the level description; your assessor confirms the score. An empty answer scores 1.</p></div></div>
+    {% for t in paper.tasks %}
+    <fieldset class="work-task">
+      <legend><span class="badge blue">{{ t.comp_id }} {{ t.skill_code }}</span>
+        <span class="badge">{{ 'Communication' if t.kind == 'communication' else 'Coding' }} · expected L{{ t.expected_level }}</span> {{ t.title }}</legend>
+      <p class="work-prompt">{{ t.prompt }}</p>
+      {% if t.anchor %}<p class="hint">What L{{ t.expected_level }} looks like: {{ t.anchor }}</p>{% endif %}
+      {% if t.kind == 'coding' %}
+        <label>Language <select name="work_lang_{{ t.task_id }}">{% for lang in t.languages %}<option value="{{ lang }}">{{ {'python': 'Python', 'sql': 'SQL', 'excel': 'Excel formulas'}.get(lang, lang) }}</option>{% endfor %}</select></label>
+        <label>Your code <span class="hint">read by the reviewer, never run</span>
+          <textarea name="work_{{ t.task_id }}" rows="14" maxlength="8000" class="code-input" spellcheck="false">{{ t.starter_code or '' }}</textarea></label>
+      {% else %}
+        <label>Your answer<textarea name="work_{{ t.task_id }}" rows="10" maxlength="8000"></textarea></label>
+      {% endif %}
+    </fieldset>
+    {% endfor %}
+  </section>
+  {% endif %}
+
   <label class="proctor-pledge"><input type="checkbox" name="pledge" required> I completed this test myself, without AI tools, other people or other sources.</label>
   <button class="button primary" type="submit" onclick="return confirm('Submit Tier 1? You can submit only once.')">Submit Tier 1</button>
 </form>
@@ -43,6 +64,15 @@
 <script>
 (function () {
   var away = 0, paste = 0, awayEl = document.getElementById('t1-away');
+  // Tab inserts four spaces in the code boxes instead of leaving the field.
+  document.querySelectorAll('textarea.code-input').forEach(function (ta) {
+    ta.addEventListener('keydown', function (e) {
+      if (e.key !== 'Tab') return;
+      e.preventDefault();
+      var s = ta.selectionStart; ta.value = ta.value.slice(0, s) + '    ' + ta.value.slice(ta.selectionEnd);
+      ta.selectionStart = ta.selectionEnd = s + 4;
+    });
+  });
   function bump() { away += 1; awayEl.textContent = away; document.getElementById('t1-away-field').value = away; }
   document.addEventListener('visibilitychange', function () { if (document.hidden) bump(); });
   window.addEventListener('blur', function () { if (!document.hidden) bump(); });

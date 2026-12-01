@@ -20,8 +20,9 @@ templates = Jinja2Templates(directory=BASE_DIR / "templates")
 templates.env.filters["decision_label"] = progression.decision_label
 # {"band": "", "manager": "M001"}|query -> "manager=M001": a query string without the empty filters.
 templates.env.filters["query"] = lambda params: urlencode({k: v for k, v in params.items() if v not in (None, "")})
-# Skill capability helpers: {{ s.capability|comp_of }} -> "C5" (None when role-specific).
+# Skill capability helpers: {{ s.capability|comp_of }} -> "C5"; |pillar_of -> its pillar; |cap_group -> skills by pillar.
 templates.env.filters["comp_of"] = capability_taxonomy.comp_of
+templates.env.filters["pillar_of"] = capability_taxonomy.pillar_of
 templates.env.filters["cap_group"] = capability_taxonomy.group
 
 
@@ -60,9 +61,9 @@ def render(request: Request, template_name: str, status_code: int = 200, **conte
             "role_notice": request.session.pop("flash_role", None) if user else None,
             "self_approval_count": _self_approvals(user),
             "pilot_licence": licence.banner(),
-            # Skill capabilities are the GDO competencies (C1-C12, never the C3 gate) or role-specific.
+            # Every skill sits in one GDO pillar and competency (never the C3 gate).
             "capability_options": capability_taxonomy.OPTIONS,
-            "role_specific_label": capability_taxonomy.ROLE_SPECIFIC,
+            "capability_groups": capability_taxonomy.OPTION_GROUPS,
             **context,
         },
     )

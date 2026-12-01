@@ -238,9 +238,7 @@ def ensure_data(rebuild=False, reseed=False):
         run_script("seed_users.py")  # also adds demo accounts introduced by a newer build (hr, manager2, manager3)
     run_script("seed_question_bank.py")  # idempotent: dataset questions -> reusable bank
     run_script("seed_lifecycle.py")      # idempotent: v3 lifecycle demo data + status snapshot
-    run_script("seed_capability.py")     # idempotent: GDO AI-era capability framework + Tier 1 starter items
-    if os.getenv("TALENT360_PILOT", "").lower() in ("1", "true", "yes"):
-        run_script("seed_pilot.py")      # idempotent: the pilot lead's combined account (packaged pilot build)
+    run_script("seed_capability.py")     # idempotent: GDO capability framework, Tier 1 items, work tasks, training catalogue
     say(f"  database ready: {DB_PATH.relative_to(ROOT)} ({table_rows('users')} login accounts)")
 
 

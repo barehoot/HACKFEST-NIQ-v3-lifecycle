@@ -1,6 +1,6 @@
 {% extends 'base.html' %}
 {% from 'partials/skills_ai.html' import readiness_card, suggestion_review, suggest_button with context %}
-{% from 'partials/capability.html' import cap_chip, cap_select %}
+{% from 'partials/capability.html' import cap_chip, cap_select, pillar_heading %}
 {% block title %}{{ d.role.role_name }} · Job Profile{% endblock %}
 {% block breadcrumb %}{{ current_user.role_label }} / Job Profiles / {{ d.role.role_name }}{% endblock %}
 {% block content %}
@@ -24,16 +24,14 @@
 {% set grouped = d.skills|cap_group %}
 <section class="lc-section">
   <article class="lc-card"><h2>Required skills ({{ d.skills|length }})</h2>
-    <p class="lc-sub">Target level 1–5 and criticality. The behaviour indicator grounds AI question generation, so make it concrete. Skills are grouped as <b>role-specific &amp; technical</b> (the process and tool knowledge of this job) and <b>capability skills</b> mapped to the GDO AI-era competencies.</p>
-    {% for key, title, hint in [('role_specific', 'Role-specific & technical skills', 'What this job does: processes, products and tools.'),
-                                ('competency', 'Capability skills · GDO competencies', 'How the work is done, mapped to C1–C12 of the capability framework.')] %}
-    <h3 class="sub-h cap-group-h">{{ title }} <small class="muted">({{ grouped[key]|length }}) · {{ hint }}</small></h3>
-    <div class="table-wrap"><table class="jp-skills"><thead><tr><th>Skill</th><th>Capability</th><th>Target</th><th>Critical</th><th>Behaviour at target</th></tr></thead><tbody>
-      {% for s in grouped[key] %}<tr><td><b>{{ s.skill }}</b></td><td>{{ cap_chip(s.capability) }}</td><td class="nowrap">L{{ s.target_level }}</td>
-        <td>{% if s.is_critical %}<span class="badge warning">Critical</span>{% else %}—{% endif %}</td><td class="jp-behaviour">{{ s.behavior_indicator or '—' }}</td></tr>
-      {% else %}<tr><td colspan="5" class="empty">None yet.</td></tr>{% endfor %}
+    <p class="lc-sub">Target level 1–5 and criticality, grouped by the pillars of the GDO capability framework. The behaviour indicator grounds AI question generation, so make it concrete.</p>
+    {% for p in grouped %}
+    {{ pillar_heading(p, p.skills|length) }}
+    <div class="table-wrap"><table class="jp-skills"><thead><tr><th>Skill</th><th>Competency</th><th>Target</th><th>Critical</th><th>Behaviour at target</th></tr></thead><tbody>
+      {% for s in p.skills %}<tr><td><b>{{ s.skill }}</b></td><td>{{ cap_chip(s.capability) }}</td><td class="nowrap">L{{ s.target_level }}</td>
+        <td>{% if s.is_critical %}<span class="badge warning">Critical</span>{% else %}—{% endif %}</td><td class="jp-behaviour">{{ s.behavior_indicator or '—' }}</td></tr>{% endfor %}
     </tbody></table></div>
-    {% endfor %}
+    {% else %}<div class="lc-empty">No skills yet. Add the first one.</div>{% endfor %}
   </article>
 </section>
 
@@ -45,7 +43,7 @@
         <label>Skill <input name="skill" list="skill-options" maxlength="120" required placeholder="Existing or new skill"></label></div>
       <datalist id="skill-options">{% for s in d.skills %}<option value="{{ s.skill }}">{% endfor %}{% for s in d.skill_options %}<option value="{{ s.skill }}">{% endfor %}</datalist>
       <div class="row"><label>Target level <select name="target_level">{% for n in range(1, 6) %}<option value="{{ n }}" {{ 'selected' if n == 3 }}>L{{ n }}</option>{% endfor %}</select></label>
-        {{ cap_select('capability', '', capability_options, 'Capability (for a new skill)') }}</div>
+        {{ cap_select('capability', '', capability_groups, 'Competency (for a new skill)') }}</div>
       <label class="check"><input type="checkbox" name="is_critical" value="1"> Critical skill (must be met for promotion readiness)</label>
       <label>Behaviour at the target level <span class="hint">Required for a new skill</span><textarea name="behavior_indicator" maxlength="400" placeholder="e.g. Builds and maintains Python scripts that automate bank-statement matching, with exception logs"></textarea></label>
       <label>Why <textarea name="reason" maxlength="600" required placeholder="What changed in the market, tooling or regulation"></textarea></label>
@@ -75,7 +73,7 @@
 
 {% if band_panel %}
 <section class="lc-section"><article class="lc-card"><div class="lc-card-head"><div><h2>Band {{ band_panel.band.band_id }} · {{ band_panel.band.title }} · capability expectations</h2>
-  <p>From the GDO AI-era capability framework (read-only). DEEP = the band owns the call and is tested live; C3 is a pass / fail gate.</p></div></div>
+  <p>From the GDO capability framework (read-only). DEEP = the band owns the call and is tested live; C3 is a pass / fail gate.</p></div></div>
   <div class="table-wrap"><table class="compact"><thead><tr><th>Competency</th><th>Expected level</th><th>Depth</th></tr></thead><tbody>
   {% for c in band_panel.rows %}<tr><td><b>{{ c.comp_id }}</b> {{ c.name }}</td><td>L{{ c.expected_level }}</td><td><span class="depth-chip depth-{{ (c.depth or '')|lower }}">{{ (c.depth or '')|replace('_', ' ') }}</span></td></tr>{% endfor %}
   </tbody></table></div>

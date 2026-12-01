@@ -4,7 +4,7 @@
 <a class="text-link" href="/cap/cycles/{{ c.cap_cycle_id }}">← Scorecard</a>
 <div class="page-heading" style="margin-top:8px"><div><p class="eyebrow">{{ c.cap_cycle_id }} · ASSESSOR · TARGET {{ c.target_band }}</p>
   <h1>Confirm scores · {{ c.person_name }}</h1>
-  <p>For each skill: 3 = the band's expected level (middle anchor), 1 = the level below, 5 = the level above. You confirm or change every DEEP and AI INTERVIEW score; changing an AI draft needs a reason. AUTOMATED skills keep their Tier 1 score unless you override it.</p></div></div>
+  <p>For each skill: 3 = the band's expected level (middle anchor), 1 = the level below, 5 = the level above. You confirm or change every DEEP and AI INTERVIEW score; changing an AI draft needs a reason. AUTOMATED skills keep their Tier 1 score unless you override it. The communication and coding work tasks are shown under C10 and C2 with Agent 4's review.</p></div></div>
 {% if notice %}<div class="flash ok" role="status">{{ notice }}</div>{% endif %}
 {% if error %}<div class="flash err" role="alert">{{ error }}</div>{% endif %}
 <div class="verdict-banner {{ 'ready' if view.readiness.ready else ('blocked' if view.readiness.blocking or view.readiness.gate_passed is false else 'pending') }}"><strong>{{ verdict }}</strong>
@@ -23,6 +23,21 @@
     <details><summary>Interview transcript ({{ comp.interview.status }}{{ ', rules: no AI draft' if comp.interview.generated_by == 'rules' else '' }})</summary>
       {% for t in comp.interview.transcript %}<p><b>{{ 'Q' if t.role == 'agent' else 'A' }}:</b> {{ t.text }}</p>{% endfor %}</details>
     {% elif comp.depth != 'AUTOMATED' %}<p class="lc-meta">No interview transcript{{ ' (the AI interviewer was unavailable)' if comp.interview and comp.interview.status == 'failed' else '' }}. Score from other evidence (work records, observation).</p>{% endif %}
+    {% for w in view.work if w.comp_id == comp.comp_id %}
+    <details class="work-task" open><summary><b>Work task · {{ w.skill_code }} · {{ w.title }}</b>
+      {% if w.score %} → suggested <b>{{ w.score }}</b> ({{ 'Tier 1 score' if w.source == 'auto' else 'AI draft' }}){% else %} → <span class="sig tone-warn">no AI score: score it from the work</span>{% endif %}</summary>
+      {% if w.text %}<pre class="work-code">{{ w.text }}</pre>{% else %}<p class="lc-meta">Not attempted.</p>{% endif %}
+      {% if w.language %}<p class="lc-meta">Language: {{ w.language }}</p>{% endif %}
+      {% set r = w.review or {} %}
+      <div class="work-review">
+        {% if r.scores %}<span>Rubric: {% for k, v in r.scores.items() %}{{ k|replace('_', ' ') }} {{ v }}{{ ' · ' if not loop.last }}{% endfor %} (average {{ r.average }}, {{ (r.verdict or '')|replace('_', ' ') }})</span>{% endif %}
+        {% if r.summary %}<span>{% if r.generated_by == 'agent' %}<span class="ai-tag">✦ Agent 4</span> {% endif %}{{ r.summary }}</span>{% endif %}
+        {% if r.strengths %}<span><b>Strengths:</b> {{ r.strengths|join('; ') }}</span>{% endif %}
+        {% if r.issues %}<span><b>Issues:</b> {{ r.issues|join('; ') }}</span>{% endif %}
+        {% if r.flags %}<span class="tone-bad"><b>Flags:</b> {{ r.flags|join(', ')|replace('_', ' ') }}</span>{% endif %}
+      </div>
+    </details>
+    {% endfor %}
     <div class="table-wrap"><table><thead><tr><th>Skill</th><th>Tier 1</th><th>AI draft</th><th>Your score</th><th>Reason (needed when you change the draft)</th></tr></thead><tbody>
     {% for s in comp.skills %}{% set key = comp.comp_id ~ '_' ~ s.skill_code %}
       <tr><td><b>{{ s.skill_code }}</b> <small>{{ s.name }}</small></td>

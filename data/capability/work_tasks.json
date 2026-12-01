@@ -1,0 +1,95 @@
+{
+ "_about": "Work tasks auto-assigned in every capability cycle (Tier 1, Part C). One communication task (C10 H1, structured writing) and one coding task (C2 H2, automation build & testing), each picked by the competency's expected level for the target grade. Agent 4 scores the work against the level anchors; the assessor confirms. Tasks: min_level..max_level is the expected-level range they fit.",
+ "tasks": [
+  {
+   "task_id": "WT-COM-1", "kind": "communication", "comp_id": "C10", "skill_code": "H1", "min_level": 1, "max_level": 2,
+   "title": "Escalate a data issue to your lead",
+   "prompt": "While preparing this week's retailer sales delivery you notice that store counts for one retailer dropped from 1,240 to 1,060 compared with last week, and the total sales value for that retailer fell by 14%. Nothing in the release notes explains it. The delivery is due to the client tomorrow at 10:00.\n\nWrite the message you would send to your team lead (150-250 words).",
+   "rubric": "Structure: subject line and a short opening that says what is wrong. Evidence: what (store count and value drop), where (which retailer, which delivery), how big (numbers). Clarity: plain sentences someone can act on without asking back. Action: what you have already checked, what you need from the lead and by when (before the 10:00 delivery).",
+   "languages": []
+  },
+  {
+   "task_id": "WT-COM-2", "kind": "communication", "comp_id": "C10", "skill_code": "H1", "min_level": 1, "max_level": 2,
+   "title": "Hand over an open exception",
+   "prompt": "You are going on two days' leave. Three vendor invoices (INV-4471, INV-4488, INV-4502) are blocked in the 3-way match because the goods-receipt quantity is lower than the invoiced quantity. You have emailed the buyer once, with no reply yet. Payment terms make INV-4471 due in three days.\n\nWrite the hand-over note for the colleague covering your work (150-250 words).",
+   "rubric": "Structure: one line per invoice or a short table; the most urgent first. Evidence: invoice numbers, the mismatch, what was done and when. Clarity: a colleague can pick it up without calling you. Action: the next step and the deadline for each item, and who to escalate to if the buyer does not reply.",
+   "languages": []
+  },
+  {
+   "task_id": "WT-COM-3", "kind": "communication", "comp_id": "C10", "skill_code": "H1", "min_level": 3, "max_level": 4,
+   "title": "Brief the client-service lead on a delivery risk",
+   "prompt": "An AI-assisted classification step re-coded 3.2% of products in the beverage category last night. Your checks show about 40% of those changes are wrong (e.g. energy drinks moved to soft drinks), which would shift the client's category share by up to 1.1 points. The client's monthly review is in two days. Re-running the step with the previous model takes six hours and pushes the delivery by one day.\n\nWrite a structured brief to the client-service lead (250-400 words) that frames the issue in impact terms and recommends what to do.",
+   "rubric": "Structure: situation, impact, options, recommendation, next steps. Evidence: the 3.2%, the 40% error sample, the 1.1-point share impact, how you know. Impact framing: what it means for the client and the review, not only the process. Options: at least two (e.g. delay and re-run vs deliver with a caveat and correct later) with their trade-offs. Action: a clear recommendation and the decision needed, from whom, by when.",
+   "languages": []
+  },
+  {
+   "task_id": "WT-COM-4", "kind": "communication", "comp_id": "C10", "skill_code": "H1", "min_level": 3, "max_level": 4,
+   "title": "Push back on an unrealistic request",
+   "prompt": "A regional finance director asks your team to close the month two days earlier starting next month. Today the close takes 6 working days; 40% of the time goes on manual reconciliations that wait for bank statements from two banks that send them on day 2. You think a 1-day improvement is realistic in a month, and 2 days in a quarter if the bank feeds are automated.\n\nWrite your reply to the director (250-400 words).",
+   "rubric": "Structure: acknowledge, explain constraints with evidence, propose. Evidence: where the time goes (6 days, 40%, bank statements on day 2). Audience: respectful, senior-appropriate, no jargon. Options: what is possible now, what needs investment, the risk of forcing 2 days now. Action: a concrete proposal with dates and what you need from the director.",
+   "languages": []
+  },
+  {
+   "task_id": "WT-COM-5", "kind": "communication", "comp_id": "C10", "skill_code": "H1", "min_level": 5, "max_level": 7,
+   "title": "Decision memo: standardise the AI-supported QC step",
+   "prompt": "Four country teams run report QC differently. Two use an AI agent with a human checkpoint; two still check manually. The AI teams catch 30% more seeded errors and spend 35% less time, but one incident last quarter released an AI-misclassified report because the checkpoint was skipped under deadline pressure. Product and NOC owners disagree on whether to mandate the AI step.\n\nWrite a decision memo for the senior leadership team (400-600 words).",
+   "rubric": "Structure: decision required up front, context, options with criteria, recommendation, risks and controls, implementation and owners. Evidence: the 30% / 35% figures and the incident, with what they do and do not prove. Stakeholders: addresses the product / NOC disagreement and how to align the country teams. Judgment: trade-offs and a reversal trigger. Action: a clear decision ask, owners and dates.",
+   "languages": []
+  },
+  {
+   "task_id": "WT-COM-6", "kind": "communication", "comp_id": "C10", "skill_code": "H1", "min_level": 5, "max_level": 7,
+   "title": "Align country teams on one escalation standard",
+   "prompt": "Escalations from five country teams reach the client-service owners in five different formats; two clients complained last month that they heard about an issue from NIQ sales before client service. You own the standard for the function.\n\nWrite the note to the country leads and client-service owners (400-600 words) that sets one escalation standard and wins their agreement.",
+   "rubric": "Structure: why now, the standard (what, when, who, format), how it will be adopted and measured. Evidence: the two complaints and the cost of the current state. Stakeholders: anticipates objections from country leads and answers them. Influence: wins agreement without relying on authority. Action: the date the standard starts, owners, and how compliance is tracked.",
+   "languages": []
+  },
+  {
+   "task_id": "WT-COD-1", "kind": "coding", "comp_id": "C2", "skill_code": "H2", "min_level": 1, "max_level": 2,
+   "title": "Flag unmatched invoices",
+   "prompt": "Table invoices(invoice_id, vendor_id, po_number, amount) and table purchase_orders(po_number, vendor_id, po_amount).\n\nWrite a query (SQL) or a spreadsheet formula approach (Excel) that lists every invoice whose PO number does not exist, or whose amount differs from the PO amount by more than 1%. Show invoice_id, po_number, amount, po_amount and a reason column ('PO missing' or 'Amount mismatch').",
+   "rubric": "Correctness: finds both cases (missing PO via an outer join or lookup; >1% difference). Approach: a single readable query or formula set, no manual steps. Code quality: clear names, the 1% tolerance in one place. Edge cases: null amounts, vendor mismatch on the same PO, duplicate PO rows.",
+   "languages": ["sql", "excel"],
+   "starter_code": "-- invoices(invoice_id, vendor_id, po_number, amount)\n-- purchase_orders(po_number, vendor_id, po_amount)\nSELECT\n"
+  },
+  {
+   "task_id": "WT-COD-2", "kind": "coding", "comp_id": "C2", "skill_code": "H2", "min_level": 1, "max_level": 2,
+   "title": "Week-on-week store count check",
+   "prompt": "Table deliveries(retailer, week, store_count, sales_value).\n\nWrite a query (SQL) or formula approach (Excel) that returns, for the latest week, every retailer whose store_count or sales_value changed by more than 10% versus the previous week, with both weeks' values and the % change.",
+   "rubric": "Correctness: compares the latest week with the previous one per retailer; correct % change. Approach: window function, self-join or lookup used appropriately. Code quality: readable, the 10% threshold in one place. Edge cases: retailers new this week (no previous week), zero values (division by zero).",
+   "languages": ["sql", "excel"],
+   "starter_code": "-- deliveries(retailer, week, store_count, sales_value)\nSELECT\n"
+  },
+  {
+   "task_id": "WT-COD-3", "kind": "coding", "comp_id": "C2", "skill_code": "H2", "min_level": 3, "max_level": 4,
+   "title": "Automate a bank-statement match",
+   "prompt": "Write a Python function match_statement(bank_rows, ledger_rows) that matches bank statement lines to ledger entries. Each row is a dict with 'id', 'date' (ISO string), 'amount' (float) and 'reference' (string).\n\nMatch on equal amount (to the cent) and a date within 3 days; prefer a reference match when several candidates exist. Return (matches, unmatched_bank, unmatched_ledger) where matches is a list of (bank_id, ledger_id). Each ledger entry can be matched once. Include a few tests (asserts are fine) that show it works.",
+   "rubric": "Correctness: amount to the cent, the 3-day window, reference preference, one-to-one matching. Approach: clear algorithm; no quadratic blow-up that matters at 10k rows, or a note on it. Code quality: readable names, small functions, no hard-coded test data inside the function. Edge cases and testing: duplicates, same amount on several days, missing references, floats (rounding); tests that cover them.",
+   "languages": ["python", "sql"],
+   "starter_code": "def match_statement(bank_rows, ledger_rows):\n    \"\"\"Returns (matches, unmatched_bank, unmatched_ledger).\"\"\"\n    \n"
+  },
+  {
+   "task_id": "WT-COD-4", "kind": "coding", "comp_id": "C2", "skill_code": "H2", "min_level": 3, "max_level": 4,
+   "title": "Validate an AI classification output",
+   "prompt": "An AI step returns a list of dicts: {'product_id', 'old_category', 'new_category', 'confidence'} (confidence 0-1).\n\nWrite a Python function review_reclassification(rows, sample_size=50, seed=7) that: (1) counts changes by (old_category, new_category); (2) flags every change with confidence below 0.8; (3) returns a reproducible random sample of the other changes for human checking; (4) returns a summary dict with the % of products re-coded and the % flagged. Include tests or a short demonstration.",
+   "rubric": "Correctness: all four outputs, reproducible sample (seeded), right percentages. Approach: human-in-the-loop design (low confidence always checked, sample of the rest). Code quality: readable, parameters not hard-coded. Edge cases and testing: empty input, fewer rows than sample_size, rows where old equals new, missing confidence.",
+   "languages": ["python"],
+   "starter_code": "import random\n\ndef review_reclassification(rows, sample_size=50, seed=7):\n    \n"
+  },
+  {
+   "task_id": "WT-COD-5", "kind": "coding", "comp_id": "C2", "skill_code": "H2", "min_level": 5, "max_level": 7,
+   "title": "A reusable QC check framework",
+   "prompt": "Several teams write one-off scripts to QC their deliveries. Design and write, in Python, a small reusable check framework: a way to declare checks (e.g. 'row count within 5% of last week', 'no nulls in key columns', 'share totals 100% +/- 0.1'), run them on a dataset (list of dicts or a pandas DataFrame), and produce a result report with pass / fail, the evidence, and the time taken. Show two example checks and the tests that prove the framework works. Add a short comment on how teams would reuse it and what standard you would set for accuracy and testing.",
+   "rubric": "Correctness: checks run and report pass / fail with evidence. Approach: a reusable design (declarative checks, registry or classes) others can extend without editing the core. Code quality: clear structure, typing or docstrings, no duplication. Edge cases, testing and standards: empty data, a failing check does not stop the others, tests for the framework itself, a stated reuse / accuracy standard.",
+   "languages": ["python"],
+   "starter_code": "from dataclasses import dataclass\n\n"
+  },
+  {
+   "task_id": "WT-COD-6", "kind": "coding", "comp_id": "C2", "skill_code": "H2", "min_level": 5, "max_level": 7,
+   "title": "Measure an automation's accuracy and time saved",
+   "prompt": "An automation has run for a month. You have its log as a list of dicts: {'run_id', 'items', 'auto_handled', 'human_corrections', 'minutes_runtime'} and a baseline of 2.5 manual minutes per item.\n\nWrite Python that computes, per week and overall: automation rate, accuracy (auto_handled minus corrections, over auto_handled), hours saved net of runtime, and a flag when accuracy drops below 97% in any week. Structure it so another team can reuse it with their own baseline, and include tests.",
+   "rubric": "Correctness: right formulas, weekly grouping, net hours saved. Approach: reusable (baseline and thresholds as parameters), clear separation of calculation and reporting. Code quality: readable, documented. Edge cases and testing: weeks with zero items, corrections greater than auto_handled, missing fields; tests for each.",
+   "languages": ["python", "sql"],
+   "starter_code": "def automation_report(log, manual_minutes_per_item=2.5, accuracy_floor=0.97):\n    \n"
+  }
+ ]
+}
