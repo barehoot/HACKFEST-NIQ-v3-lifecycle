@@ -46,8 +46,27 @@ MAX_ROLE_ITEMS = 10
 MAX_CATALOGUE_ITEMS = 6
 MAX_CRITICAL = 3
 MAX_TEXT = 2500
-CAPABILITIES = ("Technical Expertise", "Process Excellence", "Digital & Automation", "Controls & Compliance",
-                "Stakeholder Management", "Leadership", "Analytics")
+# A skill's capability is a GDO AI-era competency (never the C3 gate) or the role's own process / tool
+# knowledge. Same labels as the portal's services/capability_taxonomy.py.
+ROLE_SPECIFIC = "Role-specific & Technical"
+CAPABILITIES = (ROLE_SPECIFIC, "C1 Data & AI Output Validation", "C2 AI Fluency & Automation",
+                "C4 Product & End-to-End Systems Knowledge", "C5 Delivery & Operational Risk Ownership",
+                "C6 Judgment & Decision-Making", "C7 Client & Commercial Impact", "C8 Root-Cause Diagnosis",
+                "C9 Process & Control Design", "C10 Communication & Influence", "C11 Change Leadership & Adoption",
+                "C12 People Development")
+_CAP_BY_CODE = {c.split(" ", 1)[0]: c for c in CAPABILITIES[1:]}
+
+
+def _capability(value, comp_id=None):
+    """A valid capability label from the model's capability text or comp_id (else role-specific)."""
+    text = " ".join(str(value or "").split())
+    code = (text.split(" ", 1)[0] if text else "").upper()
+    if code in _CAP_BY_CODE:
+        return _CAP_BY_CODE[code]
+    for label in CAPABILITIES:
+        if text.lower() in (label.lower(), label.split(" ", 1)[-1].lower()):
+            return label
+    return _CAP_BY_CODE.get(str(comp_id or "").upper(), ROLE_SPECIFIC)
 
 SYSTEM_PROMPT = """You are a skills architect for a finance-operations shared-services organisation. You design \
 the skill requirements of job profiles and keep the skill catalogue current with the market. Prefer skills that \
@@ -64,21 +83,21 @@ _WORD_RE = re.compile(r"[a-z0-9&+#]{3,}")
 # Rules fallback for the catalogue when no trend is logged: skills finance-operations
 # teams are being asked for, each with a short market reason.
 WATCHLIST = (
-    ("AI-Assisted Reconciliation", "Digital & Automation",
+    ("AI-Assisted Reconciliation", "C2 AI Fluency & Automation",
      "Matching engines and GenAI copilots are moving reconciliations from manual ticking to exception review."),
-    ("Intelligent Document Processing", "Digital & Automation",
+    ("Intelligent Document Processing", "C2 AI Fluency & Automation",
      "OCR/ML invoice and remittance capture is replacing keying; teams tune and supervise the models."),
-    ("E-Invoicing & Tax Compliance", "Controls & Compliance",
+    ("E-Invoicing & Tax Compliance", ROLE_SPECIFIC,
      "Mandatory e-invoicing (EU ViDA, India IRN, LATAM CFDI) changes how invoices are issued and validated."),
-    ("Continuous Controls Monitoring", "Controls & Compliance",
+    ("Continuous Controls Monitoring", "C9 Process & Control Design",
      "Auditors expect automated, always-on control testing instead of quarterly samples."),
-    ("Process Mining", "Analytics",
+    ("Process Mining", ROLE_SPECIFIC,
      "Event-log analytics (Celonis-style) pinpoint where P2P and O2C cycles leak time and cash."),
-    ("Low-Code Automation (Power Automate / RPA)", "Digital & Automation",
+    ("Low-Code Automation (Power Automate / RPA)", "C2 AI Fluency & Automation",
      "Citizen-developer automation is now expected of senior associates for repetitive close tasks."),
-    ("Data Storytelling & Visualisation", "Analytics",
+    ("Data Storytelling & Visualisation", "C10 Communication & Influence",
      "Stakeholders want dashboards and narratives, not static extracts."),
-    ("Prompt Engineering for Finance", "Digital & Automation",
+    ("Prompt Engineering for Finance", "C2 AI Fluency & Automation",
      "Safe, auditable use of GenAI for variance commentary, queries and SOP drafting."),
 )
 
@@ -133,7 +152,7 @@ def rules_role(payload):
     scored.sort(key=lambda pair: (-pair[0], pair[1]["skill"]))
     out = []
     for rank, (overlap, item) in enumerate(scored[:MAX_ROLE_ITEMS - 2]):
-        out.append({"skill": item["skill"], "existing": True, "capability": item.get("capability") or "Technical Expertise",
+        out.append({"skill": item["skill"], "existing": True, "capability": _capability(item.get("capability")),
                     "target_level": target, "is_critical": rank < 2,
                     "behavior_indicator": "", "rationale": f"The role description mentions {overlap} of its key terms."})
     known = current | {c["skill"].lower() for c in payload["catalogue"]}
@@ -143,7 +162,7 @@ def rules_role(payload):
         if name.lower() in known:
             continue
         known.add(name.lower())
-        out.append({"skill": name[:80], "existing": False, "capability": "Technical Expertise", "target_level": target,
+        out.append({"skill": name[:80], "existing": False, "capability": ROLE_SPECIFIC, "target_level": target,
                     "is_critical": False,
                     "behavior_indicator": f"At L{target}, applies {name} to the role's day-to-day work independently and explains the result.",
                     "rationale": "Listed in the role's own plain-words skills."})
@@ -157,7 +176,7 @@ def rules_catalogue(payload):
         name = trend["skill"][:80]
         if trend.get("direction") in ("emerging", "rising") and name.lower() not in existing and len(out) < MAX_CATALOGUE_ITEMS:
             existing.add(name.lower())
-            out.append({"skill": name, "capability": "Digital & Automation", "direction": trend["direction"],
+            out.append({"skill": name, "capability": "C2 AI Fluency & Automation", "direction": trend["direction"],
                         "rationale": (trend.get("note") or "Logged as a market trend.")[:300],
                         "indicators": _generic_indicators(name)})
     for name, capability, why in WATCHLIST:
@@ -223,7 +242,8 @@ Rules:
 - target_level 1-5 fits the grade (B3 ~ 3, B4 ~ 3-4, P3/P4 ~ 4).
 - is_critical: true for at most {MAX_CRITICAL} skills the job cannot be done without.
 - behavior_indicator: one concrete sentence (20-400 characters) of observable work at the target level in THIS job.
-- capability: a short family such as {", ".join(CAPABILITIES[:5])}.
+- capability: exactly one of: {"; ".join(CAPABILITIES)}. Use "{ROLE_SPECIFIC}" for process, product or tool
+  knowledge of this job; a competency for how the work is done.
 - rationale: one sentence on why this job needs it (cite a trend when one applies).{_feedback(failures)}
 
 Respond with ONLY this JSON object:
@@ -334,6 +354,8 @@ def verify_catalogue(result, payload):
 # ---------------------------------------------------------------------------
 
 MAX_JD_SKILLS, MIN_JD_SKILLS = 12, 3
+# Default target level for a JD skill the agent doesn't pin down, by GDO grade.
+JD_BAND_TARGET = {"B2": 2, "B3": 3, "B4": 4, "P5": 5, "P6": 5, "P7": 5, "M5": 4, "M6": 5, "M7": 5}
 COMP_IDS = tuple(f"C{n}" for n in range(1, 13))
 JD_SYSTEM_PROMPT = """You are a skills architect for a data-operations organisation. You read a job description \
 and draft the job profile: its fields and the role-specific and technical skills it needs. Prefer skills that \
@@ -349,7 +371,6 @@ def _norm(text):
 def _jd_prompt(payload, failures=None):
     basics = "\n".join(f"- {b['skill']} (level {b['level'] or 'any'}, {'must-have' if b['must'] else 'nice-to-have'})"
                        for b in payload["basic_skills"]) or "(none)"
-    comps = ", ".join(f"{c['comp_id']} {c['name']}" for c in payload["competencies"] if c["comp_id"] != "C3") or "(none)"
     return f"""Draft the job profile from this job description.
 
 {security.wrap_untrusted("job_description", payload["jd_text"], 6000)}
@@ -363,8 +384,10 @@ Skills the uploader already knows the role needs (keep EVERY must-have, with sou
 Skill catalogue (reuse these names exactly when one fits; existing: true):
 {_catalogue_lines(payload["catalogue"], with_capability=True)}
 
-Capability competencies a skill may be tagged with (comp_id, optional; never C3):
-{comps}
+Capability of each skill (field "capability", exactly one of these; comp_id is its C-code, or null when role-specific):
+{"; ".join(CAPABILITIES)}
+Use "{ROLE_SPECIFIC}" for the process, product and tool knowledge of this job (e.g. retailer file formats, SQL,
+Power BI); a competency for how the work is done (validation, automation, delivery, diagnosis, influence ...). Never C3.
 
 Rules:
 - {MIN_JD_SKILLS}-{MAX_JD_SKILLS} skills in total, no duplicates; at most {MAX_CRITICAL} critical.
@@ -376,7 +399,7 @@ Rules:
 - role_name 3-120 characters; summary 30-1000 characters written from the JD; responsibilities up to 1500 characters.{_feedback(failures)}
 
 Respond with ONLY this JSON object:
-{{"role_name": "...", "process_group": "...", "summary": "...", "responsibilities": "...", "skills": [{{"skill": "...", "existing": true, "source": "agent", "capability": "...", "comp_id": "C1", "target_level": 3, "is_critical": false, "behavior_indicator": "...", "rationale": "...", "jd_quote": "..."}}], "summary_note": "..."}}"""
+{{"role_name": "...", "process_group": "...", "summary": "...", "responsibilities": "...", "skills": [{{"skill": "...", "existing": true, "source": "agent", "capability": "C1 Data & AI Output Validation", "comp_id": "C1", "target_level": 3, "is_critical": false, "behavior_indicator": "...", "rationale": "...", "jd_quote": "..."}}], "summary_note": "..."}}"""
 
 
 def verify_jd(result, payload):
@@ -430,7 +453,7 @@ def _basic_item(basic, payload, catalogue):
     match = catalogue.get(basic["skill"].lower())
     level = basic["level"] or payload["default_level"]
     return {"skill": match["skill"] if match else basic["skill"], "existing": bool(match), "source": "basic",
-            "capability": (match or {}).get("capability") or "Technical Expertise", "comp_id": None,
+            "capability": _capability((match or {}).get("capability")), "comp_id": None,
             "target_level": level, "is_critical": False, "behavior_indicator": "",
             "rationale": "Named by the uploader as a skill the role needs.", "jd_quote": ""}
 
@@ -446,7 +469,7 @@ def rules_jd(payload):
     for overlap, item in [p for p in scored if p[0]][:8]:
         if len(out) >= MAX_JD_SKILLS:
             break
-        out.append({"skill": item["skill"], "existing": True, "source": "rules", "capability": item.get("capability") or "Technical Expertise",
+        out.append({"skill": item["skill"], "existing": True, "source": "rules", "capability": _capability(item.get("capability")),
                     "comp_id": None, "target_level": payload["default_level"], "is_critical": False, "behavior_indicator": "",
                     "rationale": f"The job description mentions {overlap} of its key terms.", "jd_quote": ""})
     for item in out[:2]:
@@ -471,11 +494,10 @@ def _finish_jd(result, payload):
         level = item.get("target_level") if isinstance(item.get("target_level"), int) else payload["default_level"]
         if basic and basic["level"]:
             level = basic["level"]  # the uploader's typed level wins
-        comp = item.get("comp_id") if item.get("comp_id") in COMP_IDS and item.get("comp_id") != "C3" else None
+        capability = _capability(item.get("capability"), item.get("comp_id"))
+        comp = capability.split(" ", 1)[0] if capability != ROLE_SPECIFIC else None
         out.append({"skill": match["skill"] if match else name[:80], "existing": bool(match),
-                    "source": "basic" if basic else "agent",
-                    "capability": _clean(item.get("capability"), 60) or (match or {}).get("capability") or "Technical Expertise",
-                    "comp_id": comp, "target_level": max(1, min(5, level)), "is_critical": bool(item.get("is_critical")),
+                    "source": "basic" if basic else "agent", "capability": capability, "comp_id": comp, "target_level": max(1, min(5, level)), "is_critical": bool(item.get("is_critical")),
                     "behavior_indicator": str(item.get("behavior_indicator") or "").strip()[:400],
                     "rationale": str(item.get("rationale") or "").strip()[:300],
                     "jd_quote": str(item.get("jd_quote") or "").strip()[:300]})
@@ -549,7 +571,7 @@ def _normalise_payload(payload):
                                "must": bool(item.get("must", True))})
         band = _clean(payload.get("band"), 4).upper()
         clean.update(jd_text=jd_text, basic_skills=basics, band=band, role_name=_clean(payload.get("role_name"), 120),
-                     default_level=_GRADE_TARGET.get(band, 3),
+                     default_level=JD_BAND_TARGET.get(band, 3),
                      competencies=[{"comp_id": _clean(c.get("comp_id"), 4), "name": _clean(c.get("name"), 120)}
                                    for c in (payload.get("competencies") or [])[:12] if isinstance(c, dict)])
         return clean
@@ -574,7 +596,7 @@ def _finish_role(result, payload):
         level = item.get("target_level") if isinstance(item.get("target_level"), int) else _grade_target(payload["grade"])
         out.append({
             "skill": match["skill"] if match else name[:80], "existing": bool(match),
-            "capability": _clean(item.get("capability"), 60) or (match or {}).get("capability") or "Technical Expertise",
+            "capability": _capability(_clean(item.get("capability"), 60) or (match or {}).get("capability")),
             "target_level": max(1, min(5, level)), "is_critical": bool(item.get("is_critical")),
             "behavior_indicator": str(item.get("behavior_indicator") or "").strip()[:400],
             "rationale": str(item.get("rationale") or "").strip()[:300],
@@ -587,7 +609,7 @@ def _finish_catalogue(result, payload):
     for item in result["skills"][:payload["max_items"]]:
         name = item["skill"].strip()[:80]
         indicators = [str(i).strip()[:300] for i in (item.get("indicators") or [])][:5]
-        out.append({"skill": name, "capability": _clean(item.get("capability"), 60) or "Digital & Automation",
+        out.append({"skill": name, "capability": _capability(_clean(item.get("capability"), 60)),
                     "direction": item.get("direction") if item.get("direction") in ("emerging", "rising") else "emerging",
                     "rationale": str(item.get("rationale") or "").strip()[:300],
                     "indicators": indicators if len(indicators) == 5 else _generic_indicators(name)})

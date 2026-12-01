@@ -1,0 +1,15 @@
+{# Skill capability = a GDO competency (C1-C12, never the C3 gate) or "Role-specific & Technical". #}
+
+{% macro cap_chip(value) -%}
+{% set code = value|comp_of %}
+{% if code %}<span class="cap-chip comp" title="GDO competency">{{ value }}</span>
+{% else %}<span class="cap-chip role" title="Process or tool knowledge of this role">Role-specific &amp; Technical</span>{% endif %}
+{%- endmacro %}
+
+{% macro cap_select(name, selected, options, label='Capability') -%}
+<label>{{ label }}
+  <select name="{{ name }}">
+    {% set code = selected|comp_of %}
+    {% for opt in options %}<option value="{{ opt }}" {{ 'selected' if opt == selected or (code and (opt|comp_of) == code) or (not code and loop.first and not selected) else '' }}>{{ opt }}</option>{% endfor %}
+  </select></label>
+{%- endmacro %}

@@ -242,7 +242,7 @@ def set_band(target_id: str, band_id: str, user: dict) -> None:
     if not can_manage(target, user):
         raise PermissionError("Access restricted")
     if not store.band(fw["framework_id"], band_id):
-        raise CapabilityError("CAP_BAND", "Choose a band: B2, P3-P7 or M5-M7.")
+        raise CapabilityError("CAP_BAND", "Choose a grade: B2, B3, B4, P5, P6, P7 or M5, M6, M7.")
     store.set_band(target_id, band_id, user["id"])
     governance.record_audit(user["id"], user["role"], "band_set", f"/people/{target_id}/band", details={"band": band_id})
 
@@ -269,7 +269,7 @@ def _seed_for(cycle_id: str) -> int:
 def _seeded_covers(band_id: str, framework_id: str) -> set[tuple[str, str]]:
     b = store.band(framework_id, band_id) or {}
     covers = {("C1", "H1")}
-    if b.get("track") == "M" or b.get("rank", 0) >= 3:  # P4+ (and the M track)
+    if b.get("track") == "M" or b.get("rank", 0) >= 3:  # B4 and above (and the M track)
         covers.add(("C8", "H1"))
     return covers
 

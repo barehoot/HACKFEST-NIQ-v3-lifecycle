@@ -22,7 +22,7 @@ from __future__ import annotations
 import re
 
 from domain.governance import sanitise_text
-from services import db, engagement, lifecycle_store as store
+from services import capability_taxonomy, db, engagement, lifecycle_store as store
 
 EDITOR_ROLES = ("admin", "leader", "hr")
 PROPOSER_ROLES = ("manager",)
@@ -35,8 +35,8 @@ class JobProfileError(ValueError):
     pass
 
 
-# GDO bands (B2, P3-P7, M5-M7), with the dataset's legacy B1-B4 grades still valid.
-_GRADE = r"(?:B2|P[3-7]|M[5-7]|B[1-4])"
+# GDO grades B2, B3, B4, P5, P6, P7 and M5, M6, M7; the dataset's legacy B1, P3 and P4 grades stay valid.
+_GRADE = r"(?:B[1-4]|P[3-7]|M[5-7])"
 GRADE_RE = re.compile(rf"{_GRADE}(?:/{_GRADE})*")
 
 
@@ -126,7 +126,7 @@ def validate_role_fields(*, name: str, grade: str, summary: str) -> None:
     if len(sanitise_text(name, 120)) < 3:
         raise JobProfileError("Give the job a name.")
     if not GRADE_RE.fullmatch(sanitise_text(grade, 20).upper()):
-        raise JobProfileError("Grade is a band (B2, P3-P7, M5-M7) or a range such as P4/P5 (legacy B1-B4 still accepted).")
+        raise JobProfileError("Grade is B2, B3, B4, P5, P6, P7, M5, M6 or M7, or a range such as B4/P5.")
     if len(sanitise_text(summary, 1000)) < 30:
         raise JobProfileError("Write a short role summary (30+ characters) -- resume matching uses it.")
 
@@ -156,7 +156,7 @@ def _payload(form: dict) -> dict:
     except (TypeError, ValueError):
         target = 0
     return {"target_level": target, "is_critical": bool(form.get("is_critical")),
-            "capability": sanitise_text(form.get("capability"), 80) or None,
+            "capability": sanitise_text(form.get("capability"), 80) or None,  # normalised to a GDO competency when stored
             "behavior_indicator": sanitise_text(form.get("behavior_indicator"), 400) or None}
 
 
@@ -259,7 +259,7 @@ def add_catalogue_skill(*, skill: str, tower: str, capability: str, indicators: 
     generic = store.generic_indicators()
     levels = [sanitise_text(indicators[n] if n < len(indicators) else "", 300) or generic.get(n + 1) or f"Level {n + 1}"
               for n in range(5)]
-    skill_id = store.create_skill(tower=tower or None, skill=skill, capability=capability or "Technical Expertise",
+    skill_id = store.create_skill(tower=tower or None, skill=skill, capability=capability_taxonomy.normalise(capability, skill),
                                   indicators=levels)
     if not skill_id:
         raise JobProfileError("That skill is already in the catalogue.")

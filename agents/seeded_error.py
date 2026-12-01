@@ -1,7 +1,7 @@
 """
 seeded_error.py
 
-Tier 1 seeded-error work sample for C1 Data & AI Output Validation (and C8/H1 at P4+). No model
+Tier 1 seeded-error work sample for C1 Data & AI Output Validation (and C8/H1 at B4 and above). No model
 call: a reproducible retailer extract with planted errors, and an arithmetic scorer.
 
   build_pack(band_id, seed)      -> (rows the candidate sees, answer key). Same seed, same pack.

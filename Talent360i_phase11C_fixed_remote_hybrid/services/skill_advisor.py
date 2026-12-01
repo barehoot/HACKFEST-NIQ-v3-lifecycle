@@ -18,7 +18,7 @@ from __future__ import annotations
 import uuid
 
 from domain.governance import sanitise_text
-from services import api_client, db, engagement, job_profiles, lifecycle_store as store
+from services import api_client, capability_taxonomy, db, engagement, job_profiles, lifecycle_store as store
 from services.backend_api import BackendAPIError
 
 UNAVAILABLE = "The AI skill advisor is unavailable right now. Add skills by hand, or try again shortly."
@@ -58,7 +58,8 @@ def _clean_role_item(item: dict, catalogue: dict[str, dict], current: set[str]) 
     if len(indicator) < 15:
         indicator = _indicator_for(skill, level) if match else indicator
     return {"skill": skill, "existing": bool(match),
-            "capability": sanitise_text(item.get("capability"), 60) or (match or {}).get("capability") or "Technical Expertise",
+            "capability": capability_taxonomy.normalise(
+                (match or {}).get("capability") if match else sanitise_text(item.get("capability"), 60), skill),
             "target_level": level, "is_critical": bool(item.get("is_critical")), "behavior_indicator": indicator,
             "rationale": sanitise_text(item.get("rationale"), 300)}
 
@@ -116,7 +117,7 @@ def suggest_for_catalogue(tower: str, focus: str, user: dict) -> dict:
             continue
         existing.add(name.lower())
         indicators = [sanitise_text(i, 300) for i in (raw.get("indicators") or []) if isinstance(i, str)][:5]
-        items.append({"skill": name, "capability": sanitise_text(raw.get("capability"), 60) or "Digital & Automation",
+        items.append({"skill": name, "capability": capability_taxonomy.normalise(sanitise_text(raw.get("capability"), 60), name),
                       "direction": raw.get("direction") if raw.get("direction") in ("emerging", "rising") else "emerging",
                       "rationale": sanitise_text(raw.get("rationale"), 300),
                       "indicators": indicators if len(indicators) == 5 else []})

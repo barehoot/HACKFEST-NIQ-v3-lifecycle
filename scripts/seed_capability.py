@@ -25,7 +25,7 @@ PORTAL = ROOT / "Talent360i_phase11C_fixed_remote_hybrid"
 DEFAULT_SEED = ROOT / "data" / "capability" / "gdo_capability_2026_10.json"
 STARTER_ITEMS = ROOT / "data" / "capability" / "starter_items.json"
 
-BANDS = ("B2", "P3", "P4", "P5", "P6", "P7", "M5", "M6", "M7")
+BANDS = ("B2", "B3", "B4", "P5", "P6", "P7", "M5", "M6", "M7")
 CLUSTERS = ("VALIDATE", "OPERATE", "DECIDE", "IMPROVE", "LEAD")
 DEPTHS = ("DEEP", "AI_INTERVIEW", "AUTOMATED", "GATE")
 BEST_TESTS = ("work_sample", "knowledge", "sjt", "interview", "live_case", "simulation", "role_play", "record")
@@ -78,7 +78,7 @@ def validate_seed(doc: dict) -> list[str]:
     bands = doc.get("bands") or []
     band_ids = [b.get("band_id") for b in bands]
     if len(bands) != 9 or sorted(band_ids) != sorted(BANDS):
-        failures.append(f"there must be 9 bands (B2, P3-P7, M5-M7); found {len(bands)}")
+        failures.append(f"there must be 9 grades (B2, B3, B4, P5-P7, M5-M7); found {len(bands)}")
     expectations = doc.get("expectations") or {}
     for band_id in band_ids:
         row = expectations.get(band_id) or {}
@@ -138,7 +138,24 @@ def load(path: Path = DEFAULT_SEED, *, activate: bool = True, starter_items: boo
     store.load_framework(doc, activate=activate)
     if starter_items and STARTER_ITEMS.exists():
         load_starter_items()
+    apply_capability_taxonomy()
     return doc["framework_id"]
+
+
+def apply_capability_taxonomy() -> int:
+    """Every skill's capability becomes a GDO competency (C1-C12) or Role-specific & Technical,
+    replacing the dataset's old skill families. Idempotent."""
+    store = _services()
+    from services import capability_taxonomy, db  # noqa: E402
+
+    conn = db.get_conn()
+    try:
+        changed = capability_taxonomy.migrate(conn)
+        conn.commit()
+    finally:
+        conn.close()
+    store.migrate_legacy_bands()
+    return changed
 
 
 def load_starter_items(path: Path = STARTER_ITEMS) -> int:

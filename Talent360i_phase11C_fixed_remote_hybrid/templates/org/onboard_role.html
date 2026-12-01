@@ -1,5 +1,6 @@
 {% extends 'base.html' %}
-{% from 'partials/skills_ai.html' import readiness_card, suggestion_review, suggest_button %}
+{% from 'partials/skills_ai.html' import readiness_card, suggestion_review, suggest_button with context %}
+{% from 'partials/capability.html' import cap_chip %}
 {% block title %}Onboard · {{ d.role.role_name }}{% endblock %}
 {% block breadcrumb %}{{ current_user.role_label }} / Job Profiles / Onboard / {{ d.role.role_name }}{% endblock %}
 {% block content %}
@@ -26,7 +27,7 @@
     {% if d.skills %}
     <h3 class="sub-h">Applied requirements ({{ d.skills|length }})</h3>
     <div class="table-wrap"><table><thead><tr><th>Skill</th><th>Target</th><th>Critical</th><th>Behaviour at target</th></tr></thead><tbody>
-      {% for s in d.skills %}<tr><td><b>{{ s.skill }}</b><small>{{ s.capability or '' }}</small></td><td>L{{ s.target_level }}</td>
+      {% for s in d.skills %}<tr><td><b>{{ s.skill }}</b><small>{{ cap_chip(s.capability) }}</small></td><td>L{{ s.target_level }}</td>
         <td>{% if s.is_critical %}<span class="badge warning">Critical</span>{% else %}—{% endif %}</td><td><small>{{ s.behavior_indicator or '—' }}</small></td></tr>{% endfor %}
     </tbody></table></div>
     {% elif not suggestions %}<div class="lc-empty">Nothing pitched yet.</div>{% endif %}

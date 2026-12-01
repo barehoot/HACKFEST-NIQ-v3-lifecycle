@@ -28,7 +28,7 @@ from pathlib import Path
 from domain import governance
 from domain.governance import sanitise_text
 from services import agent_modules, api_client, db, engagement, evidence, job_profiles, lifecycle_store as store, role_grants
-from services import capability_store
+from services import capability_store, capability_taxonomy
 from services.backend_api import BackendAPIError
 
 MAX_BYTES = 2 * 1024 * 1024
@@ -39,7 +39,7 @@ MAX_BASIC = 15
 ALLOWED = {".pdf": b"%PDF", ".docx": b"PK\x03\x04", ".txt": None}
 EDITORS = ("leader", "hr", "admin")
 APPROVERS = ("leader", "hr")
-BANDS = ("B2", "P3", "P4", "P5", "P6", "P7", "M5", "M6", "M7")
+BANDS = capability_store.BAND_IDS  # B2, B3, B4, P5, P6, P7 and M5, M6, M7
 OPEN = ("drafting", "draft", "submitted", "returned")
 COMP_IDS = tuple(f"C{n}" for n in range(1, 13))
 _HEADING_RE = re.compile(r"responsib|requirement|qualif|skill|you will|what you|must", re.IGNORECASE)
@@ -267,7 +267,20 @@ def _indicator_for(skill: str, level: int) -> str:
 
 
 def _band_default(band_id: str | None) -> int:
-    return {"B2": 2, "P3": 4, "P4": 4, "P5": 5, "P6": 5, "P7": 5, "M5": 4, "M6": 5, "M7": 5}.get(band_id or "", 3)
+    return {"B2": 2, "B3": 3, "B4": 4, "P5": 5, "P6": 5, "P7": 5, "M5": 4, "M6": 5, "M7": 5}.get(band_id or "", 3)
+
+
+def _capability_for(skill: str, match: dict | None, raw: dict) -> str:
+    """The skill's capability: the agent's competency when it named a valid one, else the catalogue's,
+    else derived from the skill name. Never the C3 gate."""
+    proposed = sanitise_text(raw.get("capability"), 80)
+    if not capability_taxonomy.comp_of(proposed) and raw.get("comp_id"):
+        proposed = capability_taxonomy.label(str(raw.get("comp_id")))
+    if capability_taxonomy.comp_of(proposed) or (proposed == capability_taxonomy.ROLE_SPECIFIC):
+        return proposed
+    if match and match.get("capability"):
+        return capability_taxonomy.normalise(match["capability"], skill)
+    return capability_taxonomy.classify(skill)
 
 
 def _draft(intake: dict) -> tuple[dict, list[dict]]:
@@ -318,10 +331,10 @@ def _draft(intake: dict) -> tuple[dict, list[dict]]:
             indicator = _indicator_for(skill, level) or indicator
         is_critical = bool(raw.get("is_critical")) and critical < 3
         critical += is_critical
-        comp = raw.get("comp_id") if raw.get("comp_id") in COMP_IDS and raw.get("comp_id") != "C3" else None
-        rows.append({"skill": skill, "existing": bool(match), "source": source,
-                     "capability": sanitise_text(raw.get("capability"), 60) or (match or {}).get("capability") or "Technical Expertise",
-                     "comp_id": comp, "target_level": level, "is_critical": is_critical, "must_have": bool(basic and basic["must"]),
+        capability = _capability_for(skill, match, raw)
+        rows.append({"skill": skill, "existing": bool(match), "source": source, "capability": capability,
+                     "comp_id": capability_taxonomy.comp_of(capability), "target_level": level, "is_critical": is_critical,
+                     "must_have": bool(basic and basic["must"]),
                      "behavior_indicator": indicator, "rationale": sanitise_text(raw.get("rationale"), 300),
                      "jd_quote": quote if source != "basic" else None})
         taken.add(skill.lower())
@@ -330,8 +343,9 @@ def _draft(intake: dict) -> tuple[dict, list[dict]]:
             continue
         match = catalogue.get(basic["skill"].lower())
         level = basic["level"] or default
+        capability = _capability_for(match["skill"] if match else basic["skill"], match, {})
         rows.insert(0, {"skill": match["skill"] if match else basic["skill"], "existing": bool(match), "source": "basic",
-                        "capability": (match or {}).get("capability") or "Technical Expertise", "comp_id": None,
+                        "capability": capability, "comp_id": capability_taxonomy.comp_of(capability),
                         "target_level": level, "is_critical": False, "must_have": basic["must"],
                         "behavior_indicator": _indicator_for(match["skill"], level) if match else "",
                         "rationale": "Named by the uploader as a skill the role needs.", "jd_quote": None})
@@ -369,8 +383,9 @@ def create_intake(*, file_name: str, data: bytes, tower: str, dept_id: str | Non
             raise JDError("JD_TYPE", "Upload a PDF, Word (.docx) or text file.") from exc
     if tower not in job_profiles.towers():
         raise JDError("JD_FIELDS", "Choose the vertical.")
+    band_id = capability_store.LEGACY_BANDS.get(band_id, band_id)
     if band_id not in BANDS:
-        raise JDError("JD_FIELDS", "Choose a band: B2, P3-P7 or M5-M7.")
+        raise JDError("JD_FIELDS", "Choose a grade: B2, B3, B4, P5, P6, P7 or M5, M6, M7.")
     if dept_id and not store.get_department(dept_id):
         raise JDError("JD_FIELDS", "Unknown department.")
     basics = _clean_basics(basic_skills)
@@ -455,7 +470,7 @@ def update_fields(intake_id: str, fields: dict, user: dict) -> None:
         clean["dept_id"] = dept
     if "band_id" in fields:
         if fields["band_id"] not in BANDS:
-            raise JDError("JD_FIELDS", "Choose a band: B2, P3-P7 or M5-M7.")
+            raise JDError("JD_FIELDS", "Choose a grade: B2, B3, B4, P5, P6, P7 or M5, M6, M7.")
         clean["band_id"] = fields["band_id"]
     if "tower" in fields:
         if fields["tower"] not in job_profiles.towers():
@@ -470,31 +485,27 @@ def update_fields(intake_id: str, fields: dict, user: dict) -> None:
     _locked(sanitise_text(intake_id, 40), ("draft", "returned"), apply)
 
 
-def decide_skill(draft_skill_id: str, decision: str, overrides: dict, user: dict) -> None:
-    _require(user)
+def _decision_updates(skill: dict, decision: str, overrides: dict, user: dict) -> dict:
+    """The column updates for accepting (with edits), dismissing or reopening one draft skill."""
     if decision not in ("accept", "dismiss", "reopen"):
         raise JDError("JD_FIELDS", "Accept, dismiss or reopen the skill.")
-    c = _conn()
-    try:
-        row = c.execute("SELECT * FROM jd_skill_draft WHERE draft_skill_id = ?", (sanitise_text(draft_skill_id, 40),)).fetchone()
-    finally:
-        c.close()
-    if not row:
-        raise JDError("JD_UNKNOWN", "Skill not found.")
-    skill = dict(row)
-    updates: dict = {}
     if decision == "accept":
         try:
             level = int(overrides.get("target_level") or skill["target_level"])
         except (TypeError, ValueError):
             level = skill["target_level"]
         indicator = sanitise_text(overrides.get("behavior_indicator") or skill["behavior_indicator"], 400)
-        comp = overrides.get("comp_id") if overrides.get("comp_id") in COMP_IDS and overrides.get("comp_id") != "C3" else (
-            None if "comp_id" in overrides else skill["comp_id"])
+        if overrides.get("capability"):
+            capability = capability_taxonomy.normalise(overrides["capability"], skill["skill"])
+        elif "comp_id" in overrides:
+            capability = capability_taxonomy.label(overrides.get("comp_id"))
+        else:
+            capability = skill["capability"]
         critical = bool(overrides.get("is_critical")) if "is_critical" in overrides else bool(skill["is_critical"])
-        edited = (level != skill["target_level"] or indicator != skill["behavior_indicator"] or comp != skill["comp_id"]
+        edited = (level != skill["target_level"] or indicator != skill["behavior_indicator"] or capability != skill["capability"]
                   or critical != bool(skill["is_critical"]))
-        updates = {"status": "accepted", "target_level": max(1, min(5, level)), "behavior_indicator": indicator, "comp_id": comp,
+        updates = {"status": "accepted", "target_level": max(1, min(5, level)), "behavior_indicator": indicator,
+                   "capability": capability, "comp_id": capability_taxonomy.comp_of(capability),
                    "is_critical": 1 if critical else 0, "edited": 1 if edited or skill["edited"] else 0, "decision_note": None}
     elif decision == "dismiss":
         note = sanitise_text(overrides.get("note"), 300)
@@ -504,11 +515,45 @@ def decide_skill(draft_skill_id: str, decision: str, overrides: dict, user: dict
     else:
         updates = {"status": "pending", "decision_note": None}
     updates.update(decided_by=user["id"], decided_at=_now())
+    return updates
+
+
+def _write_updates(c: sqlite3.Connection, draft_skill_id: str, updates: dict) -> None:
+    c.execute("UPDATE jd_skill_draft SET " + ", ".join(f"{k} = ?" for k in updates) +  # nosec B608 -- fixed keys
+              " WHERE draft_skill_id = ?", (*updates.values(), draft_skill_id))
+
+
+def decide_skill(draft_skill_id: str, decision: str, overrides: dict, user: dict) -> None:
+    _require(user)
+    c = _conn()
+    try:
+        row = c.execute("SELECT * FROM jd_skill_draft WHERE draft_skill_id = ?", (sanitise_text(draft_skill_id, 40),)).fetchone()
+    finally:
+        c.close()
+    if not row:
+        raise JDError("JD_UNKNOWN", "Skill not found.")
+    skill = dict(row)
+    updates = _decision_updates(skill, decision, overrides, user)
+    _locked(skill["intake_id"], ("draft", "returned"), lambda c, intake: _write_updates(c, skill["draft_skill_id"], updates))
+
+
+def review(intake_id: str, decisions: dict[str, tuple[str, dict]], user: dict) -> dict:
+    """Saves the whole review in one transaction: {draft_skill_id: (accept|dismiss, overrides)}.
+    Any invalid decision (e.g. a must-have dismissed without a reason) saves nothing."""
+    _require(user)
+    intake_id = sanitise_text(intake_id, 40)
+    by_id = {s["draft_skill_id"]: s for s in skills(intake_id)}
+    planned = []
+    for sid, (decision, overrides) in decisions.items():
+        if sid in by_id:
+            planned.append((sid, _decision_updates(by_id[sid], decision, overrides, user)))
 
     def apply(c, intake):
-        c.execute("UPDATE jd_skill_draft SET " + ", ".join(f"{k} = ?" for k in updates) +  # nosec B608 -- fixed keys
-                  " WHERE draft_skill_id = ?", (*updates.values(), skill["draft_skill_id"]))
-    _locked(skill["intake_id"], ("draft", "returned"), apply)
+        for sid, updates in planned:
+            _write_updates(c, sid, updates)
+    _locked(intake_id, ("draft", "returned"), apply)
+    return {"accepted": sum(1 for _, u in planned if u["status"] == "accepted"),
+            "dismissed": sum(1 for _, u in planned if u["status"] == "dismissed")}
 
 
 def add_manual_skill(intake_id: str, item: dict, user: dict) -> str:
@@ -522,9 +567,9 @@ def add_manual_skill(intake_id: str, item: dict, user: dict) -> str:
     except (TypeError, ValueError):
         level = 3
     indicator = sanitise_text(item.get("behavior_indicator"), 400) or (_indicator_for(match["skill"], level) if match else "")
+    capability = _capability_for(match["skill"] if match else name, match, item)
     row = {"skill": match["skill"] if match else name, "existing": bool(match), "source": "manual",
-           "capability": sanitise_text(item.get("capability"), 60) or (match or {}).get("capability") or "Technical Expertise",
-           "comp_id": item.get("comp_id") if item.get("comp_id") in COMP_IDS and item.get("comp_id") != "C3" else None,
+           "capability": capability, "comp_id": capability_taxonomy.comp_of(capability),
            "target_level": level, "is_critical": bool(item.get("is_critical")), "must_have": False,
            "behavior_indicator": indicator, "rationale": "Added by hand by a reviewer.", "jd_quote": None}
 

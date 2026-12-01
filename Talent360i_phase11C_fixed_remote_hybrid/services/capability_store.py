@@ -70,7 +70,7 @@ SCHEMA = (
     """
     CREATE TABLE IF NOT EXISTS cap_band (
         framework_id TEXT NOT NULL,
-        band_id TEXT NOT NULL CHECK(band_id IN ('B2','P3','P4','P5','P6','P7','M5','M6','M7')),
+        band_id TEXT NOT NULL,
         track TEXT NOT NULL CHECK(track IN ('P','M')),
         title TEXT NOT NULL,
         stage TEXT NOT NULL DEFAULT '',
@@ -209,6 +209,10 @@ BANK_COLUMNS = (
 )
 _READY: set[str] = set()
 
+# GDO grades: specialist track B2, B3, B4, P5, P6, P7; management track M5, M6, M7 (validated by the seed).
+BAND_IDS = ("B2", "B3", "B4", "P5", "P6", "P7", "M5", "M6", "M7")
+LEGACY_BANDS = {"P3": "B3", "P4": "B4"}  # codes used by the first pilot build
+
 
 class CapabilityError(ValueError):
     def __init__(self, code: str, message: str, status: int = 400):
@@ -243,6 +247,7 @@ def ensure_schema() -> None:
         return
     c = db.get_conn()
     try:
+        _drop_band_check(c)
         for statement in SCHEMA:
             c.execute(statement)
         c.execute(db.BANK_SCHEMA)
@@ -251,6 +256,36 @@ def ensure_schema() -> None:
     finally:
         c.close()
     _READY.add(key)
+
+
+def _drop_band_check(c: sqlite3.Connection) -> None:
+    """A cap_band table from the first pilot build hard-coded the band codes in a CHECK; the codes
+    are data (validated by the seed), so the table is rebuilt without it, keeping every row."""
+    row = c.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'cap_band'").fetchone()
+    if not row or "'P3'" not in row[0]:
+        return
+    c.execute("ALTER TABLE cap_band RENAME TO cap_band__old")
+    c.execute(next(s for s in SCHEMA if "CREATE TABLE IF NOT EXISTS cap_band (" in s))
+    c.execute("INSERT INTO cap_band SELECT * FROM cap_band__old")
+    c.execute("DROP TABLE cap_band__old")
+
+
+def migrate_legacy_bands() -> int:
+    """People's bands and JD drafts stored with the old codes (P3, P4) move to B3, B4. Cycles keep
+    their own framework's codes, so a past verdict is never rewritten. Idempotent."""
+    c = conn()
+    changed = 0
+    try:
+        for old, new in LEGACY_BANDS.items():
+            changed += c.execute("UPDATE employee_band SET band_id = ? WHERE band_id = ?", (new, old)).rowcount
+            try:
+                changed += c.execute("UPDATE jd_intake SET band_id = ? WHERE band_id = ?", (new, old)).rowcount
+            except sqlite3.OperationalError:
+                pass  # no JD intake table yet
+        c.commit()
+    finally:
+        c.close()
+    return changed
 
 
 def conn() -> sqlite3.Connection:

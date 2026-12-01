@@ -31,7 +31,7 @@ from services import capability_store, db, lifecycle_store, role_grants  # noqa:
 LEAD_USERNAME = "pilot.lead"
 GRANTS = ("hr", "leader", "sme")
 REASON = "14-day capability pilot: the lead acts as HR Business Partner, Leader and SME on one account"
-DEMO_TEAM_BANDS = ("P3", "P5", "B2")
+DEMO_TEAM_BANDS = ("B3", "P5", "B2")
 SYSTEM_ADMIN = {"id": "A001", "user_id": "A001", "role": "admin", "roles": ["admin"]}
 
 

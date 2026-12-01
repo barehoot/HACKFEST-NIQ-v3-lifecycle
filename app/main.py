@@ -827,7 +827,7 @@ class SkillAdviceRequest(BaseModel):
     mode: Literal["role", "catalogue", "jd"]
     jd_text: str | None = Field(default=None, max_length=6000)
     basic_skills: list[BasicSkill] = Field(default_factory=list, max_length=15)
-    band: str | None = Field(default=None, pattern=r"^(B2|P[3-7]|M[5-7])$")
+    band: str | None = Field(default=None, pattern=r"^(B[2-4]|P[5-7]|M[5-7])$")
     competencies: list[CompetencyRef] = Field(default_factory=list, max_length=12)
     tower: str | None = Field(default=None, max_length=20)
     role_name: str | None = Field(default=None, max_length=120)
@@ -871,7 +871,7 @@ class CapComp(BaseModel):
 
 
 class CapBand(BaseModel):
-    band_id: str = Field(pattern=r"^(B2|P[3-7]|M[5-7])$")
+    band_id: str = Field(pattern=r"^(B[2-4]|P[5-7]|M[5-7])$")
     title: str | None = Field(default=None, max_length=80)
     scope: str | None = Field(default=None, max_length=300)
     expected_level: int = Field(ge=1, le=6)

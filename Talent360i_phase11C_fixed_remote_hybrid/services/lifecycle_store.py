@@ -16,7 +16,7 @@ import sqlite3
 import uuid
 from datetime import datetime, timezone
 
-from services import db
+from services import capability_taxonomy, db
 
 EVIDENCE_KINDS = ("appreciation", "achievement", "feedback", "one_on_one", "escalation", "concern")
 EVIDENCE_SOURCES = ("manual", "outlook", "teams", "email_file", "peer", "integration")
@@ -1637,7 +1637,9 @@ def apply_skill_change(role_id: str, action: str, skill: str, payload: dict) -> 
             if master:
                 skill_id, capability = master["skill_id"], payload.get("capability") or master["capability"]
             else:
-                skill_id, capability = _id("SK"), payload.get("capability") or "Emerging"
+                skill_id, capability = _id("SK"), payload.get("capability")
+            capability = capability_taxonomy.normalise(capability, skill)  # a GDO competency or role-specific
+            if not master:
                 generic = dict(c.execute("SELECT level, behavior_indicator FROM proficiency_levels").fetchall())
                 c.execute("INSERT INTO skill_master (skill_id, tower, skill, capability, l1_indicator, l2_indicator, l3_indicator, "
                           "l4_indicator, l5_indicator) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -1814,7 +1816,7 @@ def create_skill(*, tower: str | None, skill: str, capability: str, indicators: 
         skill_id = _id("SK")
         c.execute("INSERT INTO skill_master (skill_id, tower, skill, capability, l1_indicator, l2_indicator, l3_indicator, "
                   "l4_indicator, l5_indicator) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                  (skill_id, tower or None, skill, capability, *indicators[:5]))
+                  (skill_id, tower or None, skill, capability_taxonomy.normalise(capability, skill), *indicators[:5]))
         c.commit()
         return skill_id
     finally:

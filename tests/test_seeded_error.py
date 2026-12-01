@@ -50,7 +50,7 @@ def test_key_never_rendered(portal):  # noqa: F811 -- SE-05
     seed = _load("seed_capability_for_se_test", ROOT / "scripts" / "seed_capability.py")
     seed.load()
     from services import capability, capability_store as store
-    store.set_band("E-B", "P4", "M-ONE")
+    store.set_band("E-B", "B4", "M-ONE")
     for c in store.list_cycles(user_ids=["E-B"], statuses=("tier1", "tier2", "confirming")):
         store.update_cycle(c["cap_cycle_id"], status="cancelled")
     cid = capability.start_cycle(user_id="E-B", target_band=None, assessor_id="L-ONE",

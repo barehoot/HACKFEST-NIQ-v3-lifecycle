@@ -38,7 +38,7 @@ def site(portal):  # noqa: F811
 def test_full_capability_cycle_through_the_pages(site):
     mgr = site.login("mgr.one")
     token = _token(mgr, "/cap/cycles")
-    assert mgr.post("/cap/bands", data={"person": "E-C", "band_id": "P3", "csrf_token": token}).status_code == 303
+    assert mgr.post("/cap/bands", data={"person": "E-C", "band_id": "B3", "csrf_token": token}).status_code == 303
     started = mgr.post("/cap/cycles", data={"person_id": "E-C", "target_band": "", "assessor_id": "L-ONE", "csrf_token": token})
     assert started.status_code == 303, started.text[:500]
     cycle_id = started.headers["location"].rsplit("/", 1)[-1]
@@ -78,7 +78,7 @@ def test_full_capability_cycle_through_the_pages(site):
     assert decided.status_code == 303, decided.text[:800]
     assert store.get_cycle(cycle_id)["status"] == "decided"
     final = emp.get(f"/cap/cycles/{cycle_id}").text
-    assert "Ready for P3" in final or "Not yet" in final
+    assert "Ready for B3" in final or "Not yet" in final
     # The assessor can never confirm their own cycle; the subject can't open the confirm page.
     assert emp.get(f"/cap/cycles/{cycle_id}/confirm").status_code == 403
 
@@ -86,7 +86,7 @@ def test_full_capability_cycle_through_the_pages(site):
 @pytest.mark.parametrize("username, paths", [
     ("mgr.one", ["/cap/heatmap", "/cap/framework", "/cap/my", "/cap/cycles"]),
     ("leader.one", ["/cap/heatmap", "/cap/metrics", "/cap/framework", "/org/jd", "/org/jd/new"]),
-    ("hr.one", ["/cap/heatmap?band=P3", "/cap/metrics", "/org/jd"]),
+    ("hr.one", ["/cap/heatmap?band=B3", "/cap/metrics", "/org/jd", "/org/skills"]),
     ("sme.one", ["/cap/items", "/cap/framework", "/cap/my"]),
     ("admin.one", ["/admin/users", "/cap/items", "/cap/metrics", "/org/job-profiles/AP_sa"]),
 ])
@@ -104,12 +104,31 @@ def test_jd_upload_and_review_pages(site):
     hr = site.login("hr.one")
     text = ("Pages Test Analyst\nYou will validate retailer files before release and reconcile them to source. "
             "Responsibilities include root cause analysis and clear escalation to client service teams.\n" * 3).encode()
-    resp = hr.post("/org/jd", data={"csrf_token": _token(hr, "/org/jd"), "tower": "AP", "band_id": "P4", "basic_skill_0": "Skill B",
+    resp = hr.post("/org/jd", data={"csrf_token": _token(hr, "/org/jd"), "tower": "AP", "band_id": "B4", "basic_skill_0": "Skill B",
                                     "basic_must_0": "1"}, files={"jd_file": ("pages.txt", text, "text/plain")})
     assert resp.status_code == 303, resp.text[:500]
     review = hr.get(resp.headers["location"])
     assert review.status_code == 200 and "Go-live checks" in review.text and "keyword rules" in review.text
-    assert "Band P4" in review.text
+    assert "Grade B4" in review.text
+    # The page never scrolls itself: the JD quote highlight only scrolls the JD panel.
+    assert "scrollIntoView" not in review.text and "mouseenter" not in review.text
+    # One review form: tick to keep, a capability selector per skill, save (and submit) in one click.
+    intake_id = resp.headers["location"].rsplit("/", 1)[-1]
+    sids = re.findall(r'name="skill_ids" value="([^"]+)"', review.text)
+    assert sids and 'name="capability_' in review.text and "Role-specific &amp; technical skills" in review.text
+    form = {"csrf_token": _token(hr, "/org/jd"), "skill_ids": sids, "submit_after": "1"}
+    for n, sid in enumerate(sids):
+        form[f"keep_{sid}"] = "1"
+        form[f"level_{sid}"] = "3"
+        form[f"capability_{sid}"] = "C1 Data & AI Output Validation" if n == 0 else "Role-specific & Technical"
+        form[f"critical_{sid}"] = "1" if n == 0 else ""
+        form[f"behavior_{sid}"] = "Validates weekly retailer files against source before every release."
+    saved = hr.post(f"/org/jd/{intake_id}/review", data=form)
+    assert saved.status_code in (303, 400), saved.text[:500]
+    from services import jd_intake
+    rows = jd_intake.skills(intake_id)
+    assert all(r["status"] == "accepted" for r in rows)
+    assert rows and any(r["capability"] == "C1 Data & AI Output Validation" and r["comp_id"] == "C1" for r in rows)
 
 
 def test_admin_grant_and_switcher(site):

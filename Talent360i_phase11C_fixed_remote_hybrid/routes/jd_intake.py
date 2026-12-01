@@ -116,18 +116,48 @@ async def jd_skill_decision(request: Request, intake_id: str, skill_id: str, dec
                             user: dict = Depends(auth.require_role(*EDITORS))):
     form = await request.form()
     security.validate_csrf(request, form.get("csrf_token", ""))
-    overrides = {k: security.clean_form_text(form.get(k), 400) for k in ("target_level", "behavior_indicator", "comp_id", "note") if k in form}
+    overrides = {k: security.clean_form_text(form.get(k), 400) for k in ("target_level", "behavior_indicator", "capability", "comp_id", "note")
+                 if k in form}
     if decision == "accept":
         overrides["is_critical"] = bool(form.get("is_critical"))
     labels = {"accept": "Skill accepted.", "dismiss": "Skill dismissed.", "reopen": "Skill reopened."}
     return _do(request, intake_id, user, lambda: jd_intake.decide_skill(skill_id, decision, overrides, user), labels.get(decision, "Saved."))
 
 
+@router.post("/org/jd/{intake_id}/review")
+async def jd_review_save(request: Request, intake_id: str, user: dict = Depends(auth.require_role(*EDITORS))):
+    """The whole skills review in one form: ticked skills are accepted with the person's edits,
+    unticked ones dismissed. "Save and submit" also submits the draft for approval."""
+    form = await request.form()
+    security.validate_csrf(request, form.get("csrf_token", ""))
+    decisions = {}
+    for sid in form.getlist("skill_ids")[:40]:
+        sid = security.clean_form_text(sid, 40)
+        if form.get(f"keep_{sid}"):
+            level = security.clean_form_text(form.get(f"level_{sid}"), 2)
+            decisions[sid] = ("accept", {"target_level": int(level) if level.isdigit() else None,
+                                         "is_critical": bool(form.get(f"critical_{sid}")),
+                                         "capability": security.clean_form_text(form.get(f"capability_{sid}"), 80),
+                                         "behavior_indicator": security.clean_form_text(form.get(f"behavior_{sid}"), 400)})
+        else:
+            decisions[sid] = ("dismiss", {"note": security.clean_form_text(form.get(f"note_{sid}"), 300)})
+    submit_after = bool(form.get("submit_after"))
+
+    def run():
+        result = jd_intake.review(intake_id, decisions, user)
+        if submit_after:
+            jd_intake.submit(intake_id, user)
+        return result
+    message = ("Review saved and submitted: another leader or HR partner approves it before it goes live." if submit_after
+               else "Review saved.")
+    return _do(request, intake_id, user, run, message)
+
+
 @router.post("/org/jd/{intake_id}/skills")
 async def jd_add_skill(request: Request, intake_id: str, user: dict = Depends(auth.require_role(*EDITORS))):
     form = await request.form()
     security.validate_csrf(request, form.get("csrf_token", ""))
-    item = {k: form.get(k) for k in ("skill", "target_level", "behavior_indicator", "capability", "comp_id")}
+    item = {k: form.get(k) for k in ("skill", "target_level", "behavior_indicator", "capability")}
     item["is_critical"] = bool(form.get("is_critical"))
     return _do(request, intake_id, user, lambda: jd_intake.add_manual_skill(intake_id, item, user), "Skill added and accepted.")
 

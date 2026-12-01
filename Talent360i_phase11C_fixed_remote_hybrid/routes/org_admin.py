@@ -337,6 +337,7 @@ async def org_skill_suggestions_apply(request: Request, role_id: str, user: dict
                     "target_level": int(level) if level.isdigit() else None,
                     "is_critical": bool(form.get(f"critical_{sid}")),
                     "behavior_indicator": security.clean_form_text(form.get(f"behavior_{sid}"), 400),
+                    "capability": security.clean_form_text(form.get(f"capability_{sid}"), 80),
                 }, user)
                 applied += result["applied"]
                 proposed += not result["applied"]

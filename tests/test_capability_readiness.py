@@ -92,7 +92,7 @@ def test_seed_rejects_bad_heatmap(cap):  # CAP-02
     assert any("P5: 9 DEEP" in f or "guardrail" in f for f in cap.seed.validate_seed(bad))
     bad = copy.deepcopy(doc)
     bad["expectations"]["P5"]["C4"] = [2, "DEEP"]
-    assert any("drops from P4" in f and "C4" in f for f in cap.seed.validate_seed(bad))
+    assert any("drops from B4" in f and "C4" in f for f in cap.seed.validate_seed(bad))
     bad = copy.deepcopy(doc)
     bad["competencies"] = bad["competencies"][:11]
     assert any("12 competencies" in f for f in cap.seed.validate_seed(bad))
@@ -105,7 +105,8 @@ def test_seed_matches_deck_spot_checks(cap):  # CAP-03
         return row["expected_level"], row["depth"]
     assert e("P5", "C9") == (4, "DEEP")
     assert e("M5", "C6") == (3, "DEEP")
-    assert e("P4", "C6") == (3, "AI_INTERVIEW")
+    assert e("B4", "C6") == (3, "AI_INTERVIEW")
+    assert [b["band_id"] for b in cap.store.bands(cap.fid)] == ["B2", "B3", "B4", "P5", "P6", "P7", "M5", "M6", "M7"]
     assert e("B2", "C12") == (1, "AUTOMATED")
 
 
@@ -296,12 +297,12 @@ def test_decide_creates_development_actions(cap):  # CAP-19
 
 
 def test_one_open_cycle_per_person(cap):  # CAP-20
-    uid = _person(cap, "P3")
+    uid = _person(cap, "B3")
     cid = cap.svc.start_cycle(user_id=uid, target_band=None, assessor_id="L-ONE", user=MANAGER)
     assert cap.store.get_cycle(cid)["status"] == "tier1" and cap.store.get_cycle(cid)["purpose"] == "baseline"
     with pytest.raises(cap.store.CapabilityError) as err:
         cap.svc.start_cycle(user_id=uid, target_band=None, assessor_id="L-ONE", user=MANAGER)
     assert err.value.code == "CAP_OPEN_CYCLE"
     with pytest.raises(cap.store.CapabilityError) as err:
-        cap.svc.start_cycle(user_id=_person(cap, "P3"), target_band="P5", assessor_id="L-ONE", user=MANAGER)
+        cap.svc.start_cycle(user_id=_person(cap, "B3"), target_band="P5", assessor_id="L-ONE", user=MANAGER)
     assert err.value.code == "CAP_TARGET"
