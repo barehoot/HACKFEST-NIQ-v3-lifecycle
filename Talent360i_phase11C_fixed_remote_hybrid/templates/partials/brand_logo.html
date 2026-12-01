@@ -1,0 +1,21 @@
+{% set gradient_id = icon_instance ~ '-gradient' if icon_instance else 'brand-logo-gradient' %}
+{% set mark_id = icon_instance ~ '-mark' if icon_instance else 'brand-infinity-mark' %}
+{% set logo_width = 64 if icon_instance else 228 %}
+<svg class="brand-logo{{ ' brand-logo-icon' if icon_instance else '' }}" xmlns="http://www.w3.org/2000/svg" width="{{ logo_width }}" height="64" viewBox="0 0 {{ logo_width }} 64" {% if icon_instance %}aria-hidden="true" focusable="false"{% else %}role="img" aria-label="Talent 360i, SKILLPATH AI"{% endif %}>
+  <defs>
+    <linearGradient id="{{ gradient_id }}" x1="0%" y1="85%" x2="100%" y2="15%">
+      <stop stop-color="#60a5fa"/>
+      <stop offset="1" stop-color="#2dd4bf"/>
+    </linearGradient>
+    <path id="{{ mark_id }}" pathLength="1" d="M32 32C26 24 22 19 16 19C9 19 5 25 5 32C5 39 9 45 16 45C22 45 26 40 32 32C38 24 42 19 48 19C55 19 59 25 59 32C59 39 55 45 48 45C42 45 38 40 32 32"/>
+  </defs>
+  {% if icon_instance %}<rect width="64" height="64" rx="15" fill="#10233e"/>{% endif %}
+  <g class="brand-logo-mark" fill="none" stroke="url(#{{ gradient_id }})" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"{% if icon_instance %} transform="translate(5 5) scale(.844)"{% endif %}>
+    <use href="#{{ mark_id }}" class="brand-logo-track"/>
+    <use href="#{{ mark_id }}" class="brand-logo-trace"/>
+  </g>
+  {% if not icon_instance %}<g class="brand-logo-wordmark" font-family="Segoe UI, Arial, sans-serif">
+    <text x="76" y="34" fill="#f8fbff" font-size="29" font-weight="700">Talent <tspan fill="#86bcff">360i</tspan></text>
+    <text x="77" y="51" fill="#bdcfe5" font-size="11" font-weight="700" letter-spacing="2.5">SKILLPATH AI</text>
+  </g>{% endif %}
+</svg>

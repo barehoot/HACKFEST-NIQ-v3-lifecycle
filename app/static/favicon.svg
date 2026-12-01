@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="brand" x1="0%" y1="85%" x2="100%" y2="15%">
+      <stop stop-color="#60a5fa"/>
+      <stop offset="1" stop-color="#2dd4bf"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="#10233e"/>
+  <path transform="translate(5 5) scale(.844)" d="M32 32C26 24 22 19 16 19C9 19 5 25 5 32C5 39 9 45 16 45C22 45 26 40 32 32C38 24 42 19 48 19C55 19 59 25 59 32C59 39 55 45 48 45C42 45 38 40 32 32" fill="none" stroke="url(#brand)" stroke-width="8" stroke-linejoin="round"/>
+</svg>

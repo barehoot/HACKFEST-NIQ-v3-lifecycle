@@ -547,3 +547,9 @@ button.answer-submit:disabled { opacity: 0.6; cursor: not-allowed; }
   padding: 0;
   margin-top: 10px;
 }
+
+.demo-brand img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}

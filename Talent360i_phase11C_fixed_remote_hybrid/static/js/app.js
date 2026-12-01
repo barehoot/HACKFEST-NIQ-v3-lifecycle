@@ -14,7 +14,7 @@ document.addEventListener('DOMContentLoaded', () => {
   close?.addEventListener('click', () => setMenu(false));
   overlay?.addEventListener('click', () => setMenu(false));
 
-  document.querySelectorAll('.nav a').forEach((link) => {
+  document.querySelectorAll('.nav a, .finance-nav a').forEach((link) => {
     link.addEventListener('click', () => setMenu(false));
   });
 

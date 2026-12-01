@@ -21,7 +21,7 @@ from services import (api_client, auth, capability_store, coding, db, engagement
                       performance, probation, progression, question_bank, role_grants, schedule, security, tni)
 from services.backend_api import BackendAPIError
 from domain import demo_data, frameworks, a4_evidence, governance
-from routes import account, capability, career, hr, jd_intake, lifecycle_people, lifecycle_self, org_admin, platform
+from routes import account, ask360i, capability, career, hr, jd_intake, lifecycle_people, lifecycle_self, org_admin, platform
 from routes.web import employee_scope, manager_scope, render, templates
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -162,7 +162,7 @@ async def internal_error_handler(request: Request, exc: Exception):
 # performance page, job profiles / verticals / departments / skill catalogue /
 # onboarding, the HR workspace, and platform routes (notifications, SME coding
 # challenges, integrations, health).
-for _module in (lifecycle_people, lifecycle_self, org_admin, hr, career, platform, account, capability, jd_intake):
+for _module in (lifecycle_people, lifecycle_self, org_admin, hr, career, platform, account, capability, jd_intake, ask360i):
     app.include_router(_module.router)
 
 

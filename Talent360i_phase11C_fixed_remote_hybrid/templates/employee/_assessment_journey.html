@@ -1,0 +1,42 @@
+{% set status = cycle.status if cycle else '' %}
+{% set assessment_title = {
+  'auto_retake': 'Assessment Retake',
+  'auto_reassessment': 'Re-assessment',
+  'promotion': 'Promotion-readiness Assessment'
+}.get(cycle.match_status if cycle else '', 'Baseline Assessment') %}
+{% set baseline = ('Not started', 'pending') %}
+{% set evaluation = ('Not started', 'pending') %}
+{% set training = ('Not yet assigned', 'pending') %}
+
+{% if status in ('pending_sme_setup', 'resume_uploaded', 'pending_sme_approval') %}
+  {% set baseline = ('Being prepared', 'current') %}
+{% elif status == 'ready_for_assessment' %}
+  {% set baseline = ('Ready', 'current') %}
+{% elif status == 'mcq_submitted' %}
+  {% set baseline = ('Simulation due', 'current') %}
+{% elif status in ('case_study_submitted', 'pending_manager_approval') %}
+  {% set baseline = ('Submitted', 'done') %}
+  {% set evaluation = ('In review', 'current') %}
+{% elif status in ('manager_approved', 'manager_rejected') %}
+  {% set baseline = ('Submitted', 'done') %}
+  {% if cycle.manager_decision == 'sent_back' %}
+    {% set evaluation = ('Retake requested', 'attention') %}
+  {% else %}
+    {% set evaluation = ('Certified' if status == 'manager_approved' else 'Reviewed', 'done') %}
+    {% if outline %}{% set training = ('Plan available', 'current') %}{% endif %}
+  {% endif %}
+{% endif %}
+
+<section class="neo-card employee-journey" aria-labelledby="employee-journey-title">
+  <h2 id="employee-journey-title">Assessment Journey</h2>
+  <ol class="employee-journey-steps">
+    {% for label, step in [(assessment_title, baseline), ('Skill Evaluation', evaluation), ('Training Plan', training)] %}
+    <li class="journey-{{ step[1] }}">
+      <span class="employee-step-marker" aria-hidden="true">
+        {% if step[1] == 'done' %}{{ icon('check') }}{% else %}{{ loop.index }}{% endif %}
+      </span>
+      <div><strong>{{ label }}</strong><small>{{ step[0] }}</small></div>
+    </li>
+    {% endfor %}
+  </ol>
+</section>

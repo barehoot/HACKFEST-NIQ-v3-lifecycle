@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Talent 360i · Pilot locked</title>
-  <link rel="stylesheet" href="{{ url_for('static', path='css/app.css') }}">
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', path='img/favicon.svg') }}">
+  <link rel="stylesheet href="{{ url_for('static', path='css/app.css') }}">
   <style>
     body { display: grid; place-items: center; min-height: 100vh; margin: 0; background: #0f172a; font-family: system-ui, "Segoe UI", sans-serif; }
     .lock { background: #fff; border-radius: 14px; padding: 32px 36px; max-width: 460px; width: calc(100% - 40px); box-shadow: 0 20px 60px rgba(0,0,0,.35); }
@@ -19,7 +20,8 @@
 </head>
 <body>
   <main class="lock" role="main">
-    <p class="eyebrow">TALENT 360i · PILOT</p>
+    <img class="talent-logo talent-logo-lock" src="{{ url_for('static', path='img/talent360i-logo-light.svg') }}" width="228" height="64" alt="Talent 360i, SKILLPATH AI">
+    <p class="eyebrow">PILOT</p>
     <h1>The pilot period has ended</h1>
     {% if state.reason == 'clock' %}
     <p>The computer's date is earlier than the last time Talent 360i ran. Correct the date and time, or enter the unlock password.</p>

@@ -286,6 +286,13 @@ SCHEMA = (
     )
     """,
     """
+    CREATE TABLE IF NOT EXISTS ask360i_used_tokens (
+        token_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        used_at TEXT NOT NULL
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS notifications (
         notification_id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL,
@@ -2489,11 +2496,44 @@ def unread_count(user_id: str) -> int:
         c.close()
 
 
-def mark_notifications_read(user_id: str, notification_id: str | None = None) -> int:
+def list_unread_notification_ids(user_id: str, *, limit: int) -> list[str]:
     c = conn()
     try:
-        cur = c.execute("UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL "
-                        "AND (? IS NULL OR notification_id = ?)", (_now(), user_id, notification_id, notification_id))
+        return [row[0] for row in c.execute(
+            "SELECT notification_id FROM notifications WHERE user_id = ? AND read_at IS NULL "
+            "ORDER BY created_at DESC, rowid DESC LIMIT ?", (user_id, limit)
+        )]
+    finally:
+        c.close()
+
+
+def consume_action_token(token_hash: str, user_id: str) -> bool:
+    """Record a one-time Ask 360i confirmation token. False if it was already used, so a replayed
+    session cookie cannot confirm the same action twice (holds across workers)."""
+    c = conn()
+    try:
+        c.execute("DELETE FROM ask360i_used_tokens WHERE used_at < datetime('now', '-1 day')")
+        c.execute("INSERT INTO ask360i_used_tokens (token_hash, user_id, used_at) VALUES (?, ?, datetime('now'))",
+                  (token_hash, user_id))
+        c.commit()
+        return True
+    except sqlite3.IntegrityError:
+        return False
+    finally:
+        c.close()
+
+
+def mark_notifications_read(user_id: str, notification_id: str | None = None, *,
+                            notification_ids: list[str] | None = None) -> int:
+    c = conn()
+    try:
+        batch = json.dumps(notification_ids) if notification_ids is not None else None
+        cur = c.execute(
+            "UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL "
+            "AND (? IS NULL OR notification_id = ?) "
+            "AND (? IS NULL OR notification_id IN (SELECT value FROM json_each(?)))",
+            (_now(), user_id, notification_id, notification_id, batch, batch),
+        )
         c.commit()
         return cur.rowcount
     finally:

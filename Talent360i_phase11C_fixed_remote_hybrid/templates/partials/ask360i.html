@@ -1,0 +1,62 @@
+<div class="ask360i" data-csrf="{{ csrf_token }}" data-page="{{ request.url.path }}">
+  <div class="ask360i-launcher" aria-label="Ask 360i">
+    <button class="ask360i-teaser" type="button" data-ask-open aria-haspopup="dialog">
+      <strong>How can I help?</strong>
+    </button>
+    <button class="ask360i-trigger" type="button" data-ask-open aria-label="Open Ask 360i" aria-haspopup="dialog">
+      {% with icon_instance = 'ask360i-launcher-icon' %}{% include 'partials/brand_logo.html' %}{% endwith %}
+    </button>
+  </div>
+
+  <dialog class="ask360i-panel" aria-labelledby="ask360i-title">
+    <header class="ask360i-header">
+      {% with icon_instance = 'ask360i-header-icon' %}{% include 'partials/brand_logo.html' %}{% endwith %}
+      <div class="ask360i-heading">
+        <h2 id="ask360i-title">Ask 360i</h2>
+        <p>Your AI talent assistant</p>
+      </div>
+      <div class="ask360i-controls">
+        <button type="button" data-ask-new aria-label="New conversation" title="New conversation">{{ icon('plus') }}</button>
+        <button type="button" data-ask-expand aria-label="Expand assistant" title="Expand assistant" aria-pressed="false">
+          <svg class="workspace-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg>
+        </button>
+        <button type="button" data-ask-close aria-label="Close Ask 360i" title="Close Ask 360i">{{ icon('close') }}</button>
+      </div>
+    </header>
+    <div class="ask360i-context-bar">
+      <p class="ask360i-context" aria-live="polite"></p>
+      <div class="ask360i-modes" role="group" aria-label="Assistant mode">
+        <button type="button" data-ask-mode="assist" aria-pressed="true" title="Analyze, explain, summarize and recommend">
+          {{ icon('generate') }}<span>Assist</span>
+        </button>
+        <button type="button" data-ask-mode="act" aria-pressed="false" title="Prepare and confirm authorized tasks" hidden>
+          {{ icon('bolt') }}<span>Act</span>
+        </button>
+      </div>
+    </div>
+    <div class="ask360i-scroll">
+      <section class="ask360i-welcome">
+        <h3>How can I help you today?</h3>
+        <div class="ask360i-suggestions"></div>
+        <p class="ask360i-next" hidden></p>
+      </section>
+      <div class="ask360i-thread" role="log" aria-label="Conversation"></div>
+      <section class="ask360i-confirmation" aria-label="Confirm action" hidden>
+        <strong class="ask360i-confirm-title"></strong>
+        <p class="ask360i-confirm-detail"></p>
+        <div class="ask360i-confirm-controls">
+          <button type="button" data-ask-confirm>Confirm</button>
+          <button type="button" data-ask-cancel>Cancel</button>
+        </div>
+      </section>
+      <p class="ask360i-status" role="status"></p>
+      <button class="ask360i-retry" type="button" hidden>Retry</button>
+    </div>
+    <form class="ask360i-input">
+      <label class="visually-hidden" for="ask360i-question">Ask a question</label>
+      <textarea id="ask360i-question" rows="2" maxlength="1200" required placeholder="Ask about your workspace…"></textarea>
+      <button type="submit" disabled>Send</button>
+    </form>
+    <p class="ask360i-footer">AI-assisted guidance · Human-led decisions</p>
+  </dialog>
+</div>

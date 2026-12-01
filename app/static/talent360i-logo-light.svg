@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 228 64">
+  <defs>
+    <linearGradient id="brand" x1="0%" y1="85%" x2="100%" y2="15%">
+      <stop stop-color="#2563eb"/>
+      <stop offset="1" stop-color="#00877d"/>
+    </linearGradient>
+  </defs>
+  <path d="M32 32C26 24 22 19 16 19C9 19 5 25 5 32C5 39 9 45 16 45C22 45 26 40 32 32C38 24 42 19 48 19C55 19 59 25 59 32C59 39 55 45 48 45C42 45 38 40 32 32" fill="none" stroke="url(#brand)" stroke-width="8" stroke-linejoin="round"/>
+  <g font-family="Segoe UI, Arial, sans-serif">
+    <text x="76" y="34" fill="#12243e" font-size="29" font-weight="700">Talent <tspan fill="#205bc1">360i</tspan></text>
+    <text x="77" y="51" fill="#405774" font-size="11" font-weight="700" letter-spacing="2.5">SKILLPATH AI</text>
+  </g>
+</svg>

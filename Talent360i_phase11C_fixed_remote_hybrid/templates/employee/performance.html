@@ -84,7 +84,7 @@
     {% set mine = pulse.this_week or {} %}
     <form method="post" action="/employee/pulse" class="lc-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <fieldset class="pulse-scale"><legend>How was your week?</legend>
-        {% for n, face in [(1, '😞'), (2, '😕'), (3, '😐'), (4, '🙂'), (5, '😄')] %}<label><input type="radio" name="mood" value="{{ n }}" required {{ 'checked' if mine.mood == n }}><span aria-label="{{ n }} of 5">{{ face }}</span></label>{% endfor %}</fieldset>
+        {% for n, label in [(1, 'Very poor'), (2, 'Poor'), (3, 'Neutral'), (4, 'Good'), (5, 'Very good')] %}<label><input type="radio" name="mood" value="{{ n }}" required {{ 'checked' if mine.mood == n }}><span title="{{ label }}" aria-label="{{ n }} of 5: {{ label }}">{{ n }}</span></label>{% endfor %}</fieldset>
       <fieldset class="pulse-scale"><legend>How heavy is your workload?</legend>
         {% for n, label in [(1, 'Light'), (2, 'OK'), (3, 'Full'), (4, 'Heavy'), (5, 'Too much')] %}<label><input type="radio" name="workload" value="{{ n }}" required {{ 'checked' if mine.workload == n }}><span style="font-size:11px;width:auto;padding:0 10px">{{ label }}</span></label>{% endfor %}</fieldset>
       <label>Anything to add? <input name="comment" maxlength="500" value="{{ mine.comment or '' }}"></label>

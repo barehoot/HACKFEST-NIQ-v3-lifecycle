@@ -1,0 +1,12 @@
+.brand-logo { display: block; width: min(100%, 228px); height: auto; flex: none; }
+.brand-logo-track { opacity: .36; }
+.brand-logo-trace { stroke-dasharray: 1 1; stroke-dashoffset: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .brand-logo-trace { animation: brand-trace-infinity 6s ease-in-out infinite; }
+}
+
+@keyframes brand-trace-infinity {
+  0%, 100% { stroke-dashoffset: 1; }
+  45%, 62% { stroke-dashoffset: 0; }
+}

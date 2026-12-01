@@ -138,21 +138,7 @@ Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $Dist "db\*.sqlite-w
 
 # 7. Icon, launcher and setup exes ------------------------------------------------------------
 Step "Launcher and setup programs"
-Add-Type -AssemblyName System.Drawing
-$icon = Join-Path $Build "talent360i.ico"
-$bmp = New-Object System.Drawing.Bitmap 64, 64
-$g = [System.Drawing.Graphics]::FromImage($bmp)
-$g.SmoothingMode = "AntiAlias"; $g.TextRenderingHint = "AntiAliasGridFit"
-$brush = New-Object System.Drawing.Drawing2D.LinearGradientBrush((New-Object System.Drawing.Rectangle 0, 0, 64, 64),
-    [System.Drawing.Color]::FromArgb(44, 106, 233), [System.Drawing.Color]::FromArgb(117, 86, 215), 45)
-$g.FillEllipse($brush, 2, 2, 60, 60)
-$font = New-Object System.Drawing.Font "Segoe UI", 30, ([System.Drawing.FontStyle]::Bold), ([System.Drawing.GraphicsUnit]::Pixel)
-$fmt = New-Object System.Drawing.StringFormat; $fmt.Alignment = "Center"; $fmt.LineAlignment = "Center"
-$g.DrawString("T", $font, [System.Drawing.Brushes]::White, (New-Object System.Drawing.RectangleF 0, 2, 64, 62), $fmt)
-$g.Dispose()
-$fs = [IO.File]::Create($icon)
-[System.Drawing.Icon]::FromHandle($bmp.GetHicon()).Save($fs)
-$fs.Close()
+$icon = Join-Path $Root "Talent360i_phase11C_fixed_remote_hybrid\static\img\talent360i.ico"
 
 $refs = "/r:System.dll", "/r:System.Drawing.dll", "/r:System.Windows.Forms.dll"
 & $Csc /nologo /target:winexe /optimize+ "/win32icon:$icon" "/out:$Dist\Talent360i.exe" @refs "$PSScriptRoot\Launcher.cs"
