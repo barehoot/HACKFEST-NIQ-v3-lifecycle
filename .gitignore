@@ -20,3 +20,7 @@ db/*.sqlite-wal
 db/*.sqlite-shm
 deploy/.env
 logs/benchmark/
+
+# Windows pilot package build output (scripts/build_windows.ps1)
+build/
+dist/

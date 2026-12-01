@@ -1,0 +1,40 @@
+{% extends 'base.html' %}{% block title %}Capability Items{% endblock %}{% block breadcrumb %}Capability / Tier 1 items{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">SME · TIER 1 ITEM BANK</p><h1>Capability items</h1>
+  <p>Knowledge, situational-judgement (SJT) and C3 policy items for Tier 1, each tagged to a competency skill and grounded on its behaviour anchor. Agent 2 drafts; nothing reaches a test until an SME approves it. Starter items shipped with the pilot are labelled <i>starter</i>.</p></div></div>
+{% if notice %}<div class="flash ok" role="status">{{ notice }}</div>{% endif %}
+{% if error %}<div class="flash err" role="alert">{{ error }}</div>{% endif %}
+
+<section class="lc-section lc-card"><div class="lc-card-head"><div><h2>✦ Generate items with Agent 2</h2></div></div>
+  <form method="post" action="/cap/items/generate" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="two-col">
+      <label>Competency skill<select name="comp_skill">{% for c in comps %}{% for s in c.skills %}<option value="{{ c.comp_id }}/{{ s.skill_code }}">{{ c.comp_id }} {{ s.skill_code }} · {{ s.name[:70] }}</option>{% endfor %}{% endfor %}</select></label>
+      <label>Band (sets the anchor level)<select name="band_id">{% for b in bands %}<option value="{{ b.band_id }}">{{ b.band_id }} · {{ b.title }}</option>{% endfor %}</select></label>
+    </div>
+    <div class="two-col">
+      <label>Type<select name="item_type"><option value="mcq">Knowledge (MCQ)</option><option value="sjt">Situational judgement (SJT)</option><option value="policy">Policy (C3 gate only)</option></select></label>
+      <label>How many<select name="n">{% for n in range(1, 6) %}<option {{ 'selected' if n == 3 else '' }}>{{ n }}</option>{% endfor %}</select></label>
+    </div>
+    <button class="button primary" type="submit">Generate</button>
+  </form>
+</section>
+
+<section class="lc-section lc-card"><div class="lc-card-head"><div><h2>Waiting for review ({{ pending|length }})</h2></div></div>
+  {% for q in pending %}
+  <div class="cap-item"><p><span class="badge blue">{{ q.comp_id }} {{ q.skill_code }}</span> <span class="badge">{{ q.item_type }}</span> <small>{{ q.difficulty or '' }} · L{{ q.target_level }}</small></p>
+    <p><b>{{ q.question_text }}</b></p>
+    <ol type="A">{% for opt in (q.option_a, q.option_b, q.option_c, q.option_d) %}{% set key = 'ABCD'[loop.index0] %}<li>{{ opt }}{% if q.item_type == 'sjt' %}{{ ' ✓ best' if key == q.item.best_key }}{{ ' ✗ worst' if key == q.item.worst_key }}{% elif key == q.correct_option %} ✓{% endif %}</li>{% endfor %}</ol>
+    {% if q.item.rationale %}<p><small>{{ q.item.rationale }}</small></p>{% endif %}
+    <form method="post" action="/cap/items/{{ q.question_id }}/approve" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button primary" type="submit">Approve</button></form>
+    <form method="post" action="/cap/items/{{ q.question_id }}/reject" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button secondary" type="submit">Reject</button></form>
+  </div>
+  {% else %}<div class="lc-empty">Nothing waiting.</div>{% endfor %}
+</section>
+
+<section class="lc-section lc-card"><div class="lc-card-head"><div><h2>Approved ({{ approved|length }})</h2></div></div>
+  <div class="table-wrap"><table><thead><tr><th>Skill</th><th>Type</th><th>Item</th><th>Source</th></tr></thead><tbody>
+  {% for q in approved %}<tr><td>{{ q.comp_id }} {{ q.skill_code }}</td><td>{{ q.item_type }}</td><td><small>{{ q.question_text }}</small></td><td>{{ q.source }}</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% endblock %}

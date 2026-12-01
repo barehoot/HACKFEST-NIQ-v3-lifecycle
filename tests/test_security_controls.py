@@ -262,9 +262,11 @@ def client():
     _stub("agents1", run_agent1=lambda text: {"status": "no_match_found"})
     _stub("agent1_blueprint", build_blueprint=lambda rid: {"success": False, "message": "internal detail /srv/db.sqlite"},
           with_assessment_level=lambda bp, level: bp)
-    _stub("agent2_question", generate_questions_for_blueprint=lambda *a, **k: {})
+    _stub("agent2_question", generate_questions_for_blueprint=lambda *a, **k: {}, generate_cap_item=lambda *a, **k: {})
     _stub("agent3_scoring", score_assessment=lambda items, answers: {"overall_score_pct": 50})
     _stub("agent4_evidence", MAX_TRANSCRIPT_TURNS=7, SimulationInputError=type("SimulationInputError", (ValueError,), {}),
+          InterviewInputError=type("InterviewInputError", (ValueError,), {}),
+          interview_turn=lambda *a, **k: {}, draft_scores=lambda *a, **k: {},
           next_probe=lambda *a, **k: {"action": "complete", "reason": "sufficient_evidence"},
           generate_case_studies_for_assessment=lambda *a, **k: {},
           generate_evidence_report=lambda *a, **k: (_ for _ in ()).throw(RuntimeError("https://internal-llm.example key=sk-SECRETSECRET12345")))

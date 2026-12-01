@@ -661,3 +661,71 @@ body.proctor-active .bubble, body.proctor-active .sim-card h2 { -webkit-user-sel
   border-top-color: var(--lc-good, #2867e3); animation: proctor-spin .9s linear infinite; }
 @keyframes proctor-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .proctor-spinner { animation: none; } }
+
+/* ---------- combined roles: switcher, active-role bar ---------- */
+.active-role-bar { position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 60; background: var(--lc-good); }
+.active-role-bar.role-hr { background: #7654d8; } .active-role-bar.role-leader { background: #c86c15; }
+.active-role-bar.role-manager { background: #2867e3; } .active-role-bar.role-sme { background: #1f9d69; }
+.active-role-bar.role-admin { background: #c83d4e; } .active-role-bar.role-employee { background: #7c8799; }
+.active-role-bar.role-scheduler { background: #0f8ea0; }
+.role-switcher { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 700; color: var(--lc-muted); }
+.role-switcher select { border: 1px solid #cbd8f6; border-radius: 999px; padding: 5px 10px; background: var(--lc-good-soft); color: var(--lc-good); font-weight: 700; font-size: 12px; }
+.badge.outline { background: #fff; border: 1px solid #cbd8f6; color: var(--lc-good); }
+.flash.info { background: var(--lc-good-soft); color: var(--lc-good); border: 1px solid #cbd8f6; }
+.inline-check { display: inline-flex !important; align-items: center; gap: 6px; font-weight: 500; margin-right: 12px; }
+table.compact td, table.compact th { padding: 6px 8px; }
+
+/* ---------- capability framework ---------- */
+.verdict-banner { border-radius: var(--lc-radius); padding: 14px 18px; margin: 0 0 16px; display: flex; flex-direction: column; gap: 4px;
+  background: var(--lc-none-soft); color: var(--lc-ink); border: 1px solid var(--lc-line); }
+.verdict-banner strong { font-size: 17px; }
+.verdict-banner small { color: var(--lc-muted); }
+.verdict-banner.ready { background: var(--lc-best-soft); border-color: #b7e1cc; color: var(--lc-best); }
+.verdict-banner.blocked { background: var(--lc-poor-soft); border-color: #f3c5cb; color: var(--lc-poor); }
+.depth-chip { display: inline-block; border-radius: 999px; padding: 3px 8px; font-size: 10.5px; font-weight: 800; letter-spacing: .4px; white-space: nowrap; }
+.depth-chip.depth-deep { background: #0f172a; color: #fff; }
+.depth-chip.depth-ai_interview { background: #fdecc8; color: #8a5a00; }
+.depth-chip.depth-automated { background: #e3f1fb; color: #1d6fa5; }
+.depth-chip.depth-gate { background: #fde2e7; color: #b4233a; }
+.score-cell { display: inline-grid; place-items: center; min-width: 34px; height: 26px; border-radius: 7px; font-weight: 800; padding: 0 6px; }
+.score-cell.none { background: var(--lc-none-soft); color: var(--lc-none); }
+.score-cell.s1 { background: var(--lc-poor-soft); color: var(--lc-poor); }
+.score-cell.s2 { background: var(--lc-low-soft); color: var(--lc-low); }
+.score-cell.s3, .score-cell.s4 { background: var(--lc-best-soft); color: var(--lc-best); }
+.score-cell.s5 { background: var(--lc-good-soft); color: var(--lc-good); }
+.score-cell.fail { background: var(--lc-poor); color: #fff; }
+.cap-scorecard tr.blocking td { background: #fff7f8; }
+.heat { display: inline-grid; place-items: center; min-width: 42px; height: 26px; border-radius: 7px; font-weight: 700; font-size: 11.5px; }
+.heat.at { background: var(--lc-best-soft); color: var(--lc-best); } .heat.above { background: var(--lc-good-soft); color: var(--lc-good); }
+.heat.below { background: var(--lc-poor-soft); color: var(--lc-poor); } .heat.none { background: var(--lc-none-soft); color: var(--lc-none); }
+.cap-heatmap .expected-row td { background: #fafbfd; font-weight: 700; }
+.lvl { display: inline-grid; place-items: center; width: 30px; height: 26px; border-radius: 6px; font-weight: 800; font-size: 12px; }
+.lvl.l1 { background: #eef2f7; color: #475569; } .lvl.l2 { background: #dbe8f7; color: #1e3a5f; } .lvl.l3 { background: #b9d3ee; color: #1e3a5f; }
+.lvl.l4 { background: #6fa3d8; color: #fff; } .lvl.l5 { background: #2f6fb5; color: #fff; } .lvl.l6 { background: #12305c; color: #fff; }
+.lvl.deep { outline: 2px solid #e5a93a; outline-offset: 1px; } .lvl.gate { outline: 2px dashed #e0607a; outline-offset: 1px; }
+.anchor-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 10px 0; }
+.anchor-grid .anchor { border: 1px solid var(--lc-line); border-radius: 10px; padding: 10px 12px; font-size: 12.5px; background: #fafbfd; }
+.anchor-grid .anchor.mid { border-color: #9cc0f5; background: var(--lc-good-soft); }
+.anchor-grid .anchor p { margin: 6px 0 0; color: #334155; }
+.cap-item { border: 1px solid var(--lc-line); border-radius: 10px; padding: 12px 14px; margin: 0 0 10px; }
+.cap-item legend { font-weight: 600; padding: 0 4px; }
+.cap-tier1 .inline-check { display: flex !important; margin: 6px 0; }
+.seeded-pack select { font-size: 11.5px; }
+.sim-thread .sim-turn { border-radius: 10px; padding: 10px 14px; margin: 8px 0; max-width: 85%; }
+.sim-thread .sim-turn.agent { background: var(--lc-ai-soft); }
+.sim-thread .sim-turn.you { background: var(--lc-good-soft); margin-left: auto; }
+.sim-thread .sim-turn p { margin: 4px 0 0; white-space: pre-wrap; }
+
+/* ---------- JD upload to skills ---------- */
+.jd-review { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 16px; align-items: start; }
+.jd-text pre { white-space: pre-wrap; font: 12.5px/1.55 inherit; max-height: 80vh; overflow: auto; margin: 0; }
+.jd-text mark { background: #fde68a; padding: 0 2px; border-radius: 3px; }
+.jd-skill { border: 1px solid var(--lc-line); border-radius: 10px; padding: 10px 12px; margin: 0 0 10px; }
+.jd-skill.status-accepted { border-color: #b7e1cc; background: #fbfefc; }
+.jd-skill.status-dismissed { opacity: .6; }
+.jd-skill p { margin: 3px 0; }
+.jd-skill-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin-top: 6px; }
+.jd-skill-form label { font-size: 11.5px; display: flex; flex-direction: column; gap: 3px; }
+.jd-skill-form .wide { flex: 1 1 260px; }
+.jd-skill-form input { padding: 6px 8px; border: 1px solid var(--lc-line); border-radius: 6px; }
+@media (max-width: 900px) { .jd-review, .anchor-grid { grid-template-columns: 1fr; } }

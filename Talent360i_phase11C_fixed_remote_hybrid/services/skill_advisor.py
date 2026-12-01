@@ -173,7 +173,7 @@ def dismiss(suggestion_id: str, user: dict) -> dict:
 
 def notify_smes_new_role(role_id: str, role_name: str) -> int:
     """A freshly onboarded job profile has no approved questions yet: tell the SMEs."""
-    smes = [u["user_id"] for u in db.list_users() if u["role"] == "sme"]
+    smes = store.user_ids_with_role("sme")  # granted SMEs too
     return engagement.notify(smes, "job_change", f"New job profile needs questions: {role_name}",
                              "Its required skills are set. Generate and approve bank questions so people in the role "
                              "can be assessed.", f"/sme/generate?role={role_id}")

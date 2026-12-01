@@ -516,6 +516,16 @@ def decide_nomination(nomination_id: str, leader_id: str, decision: str, note: s
         raise DecisionError("Choose approve or decline.")
     if decision == "declined" and len(note.strip()) < 10:
         raise DecisionError("Tell the manager why (at least a sentence), so they can plan the next step.")
+    nomination = next((n for n in db.list_nominations() if n["nomination_id"] == nomination_id), None)
+    if nomination:
+        from services import role_grants  # SoD: the nominee or nominator never decides it
+
+        try:
+            if role_grants.sod_check("promotion_decide", leader_id, subject_id=nomination["user_id"],
+                                     origin_id=nomination["manager_id"], item_id=nomination_id, active_role="leader"):
+                note = (note.strip() + " [self-approved in pilot mode]").strip()
+        except role_grants.SoDError as exc:
+            raise DecisionError(str(exc)) from exc
     if not db.decide_nomination(nomination_id, decision, leader_id, note.strip()):
         raise DecisionError("This nomination has already been decided.")
 

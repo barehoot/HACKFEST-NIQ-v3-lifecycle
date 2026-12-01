@@ -58,12 +58,13 @@ import security  # noqa: E402
 from resume_parser import extract_resume_text  # noqa: E402
 from agents1 import run_agent1  # noqa: E402
 from agent1_blueprint import build_blueprint, with_assessment_level  # noqa: E402
-from agent2_question import generate_questions_for_blueprint  # noqa: E402
+from agent2_question import generate_cap_item, generate_questions_for_blueprint  # noqa: E402
 from agent3_scoring import score_assessment  # noqa: E402
 from agent4_evidence import (  # noqa: E402
-    MAX_TRANSCRIPT_TURNS, SimulationInputError, generate_case_studies_for_assessment, generate_evidence_report,
-    next_probe,
+    MAX_TRANSCRIPT_TURNS, InterviewInputError, SimulationInputError, generate_case_studies_for_assessment,
+    generate_evidence_report, next_probe,
 )
+from agent4_evidence import draft_scores as agent4_draft_scores, interview_turn as agent4_interview_turn  # noqa: E402
 from agent5_devplan import run_agent5, run_agent5_from_score, build_dev_dashboard  # noqa: E402
 from agent5_outline import MAX_ITEMS as OUTLINE_MAX_ITEMS, OutlineInputError, build_training_outline  # noqa: E402
 from agent6_performance import InsightInputError, build_insight  # noqa: E402
@@ -111,6 +112,8 @@ _RATE_LIMITS = {  # path prefix -> (max requests, window seconds) per client; fi
     "/api/performance-insight": (30, 60),
     "/api/code-review": (20, 60),
     "/api/skill-advice": (20, 60),
+    "/api/cap-interview": (60, 60),
+    "/api/cap-items": (20, 60),
     "/api/resume-skills": (10, 60),
     "/api/performance-summary": (30, 60),
     "/api/simulation": (60, 60),
@@ -808,8 +811,24 @@ class SkillTrend(BaseModel):
     note: str | None = Field(default=None, max_length=600)
 
 
+class BasicSkill(BaseModel):
+    skill: str = Field(min_length=2, max_length=80)
+    level: int | None = Field(default=None, ge=1, le=5)
+    must: bool = True
+
+
+class CompetencyRef(BaseModel):
+    comp_id: str = Field(pattern=r"^C(1[0-2]|[1-9])$")
+    name: str = Field(max_length=120)
+    question: str | None = Field(default=None, max_length=200)
+
+
 class SkillAdviceRequest(BaseModel):
-    mode: Literal["role", "catalogue"]
+    mode: Literal["role", "catalogue", "jd"]
+    jd_text: str | None = Field(default=None, max_length=6000)
+    basic_skills: list[BasicSkill] = Field(default_factory=list, max_length=15)
+    band: str | None = Field(default=None, pattern=r"^(B2|P[3-7]|M[5-7])$")
+    competencies: list[CompetencyRef] = Field(default_factory=list, max_length=12)
     tower: str | None = Field(default=None, max_length=20)
     role_name: str | None = Field(default=None, max_length=120)
     grade: str | None = Field(default=None, max_length=20)
@@ -832,6 +851,104 @@ async def skill_advice(payload: SkillAdviceRequest):
     except SkillAdviceInputError as exc:
         return JSONResponse(status_code=400, content={"message": str(exc)})
     return _label_ai(result)
+
+
+# ---------------------------------------------------------------------------
+# GDO capability framework: Agent 4 interview mode and Agent 2 capability items
+# ---------------------------------------------------------------------------
+
+class CapSkillRef(BaseModel):
+    skill_code: Literal["H1", "H2", "S1"]
+    kind: Literal["hard", "soft"]
+    name: str = Field(max_length=300)
+
+
+class CapComp(BaseModel):
+    comp_id: str = Field(pattern=r"^C(1[0-2]|[1-9])$")
+    name: str = Field(max_length=120)
+    question: str | None = Field(default=None, max_length=200)
+    skills: list[CapSkillRef] = Field(default_factory=list, max_length=3)
+
+
+class CapBand(BaseModel):
+    band_id: str = Field(pattern=r"^(B2|P[3-7]|M[5-7])$")
+    title: str | None = Field(default=None, max_length=80)
+    scope: str | None = Field(default=None, max_length=300)
+    expected_level: int = Field(ge=1, le=6)
+    depth: str | None = Field(default=None, max_length=20)
+
+
+class CapAnchor(BaseModel):
+    hard: str = Field(max_length=600)
+    soft: str = Field(max_length=600)
+
+
+class CapTurn(BaseModel):
+    role: Literal["agent", "candidate"]
+    text: str = Field(max_length=3200)
+    at: str | None = Field(default=None, max_length=40)
+
+
+class CapInterviewRequest(BaseModel):
+    comp: CapComp
+    band: CapBand
+    anchors: dict[Annotated[str, Field(pattern=r"^[0-7]$")], CapAnchor] = Field(max_length=3)
+    transcript: list[CapTurn] = Field(default_factory=list, max_length=8)
+    probes_left: int = Field(default=3, ge=0, le=3)
+
+
+@app.post("/api/cap-interview/turn", dependencies=[Depends(require_api_token)])
+async def cap_interview_turn(payload: CapInterviewRequest):
+    """Agent 4 interview mode: the opening question, ONE follow-up probe, or done. Rules fallback."""
+    data = payload.model_dump()
+    try:
+        result = agent4_interview_turn(data["comp"], data["band"], data["anchors"], data["transcript"], data["probes_left"])
+    except InterviewInputError as exc:
+        return JSONResponse(status_code=400, content={"message": str(exc)})
+    return _label_ai(result)
+
+
+@app.post("/api/cap-interview/draft", dependencies=[Depends(require_api_token)])
+async def cap_interview_draft(payload: CapInterviewRequest):
+    """Agent 4: a 1-3-5 draft per skill with verbatim quotes. The assessor confirms every score."""
+    data = payload.model_dump()
+    try:
+        result = agent4_draft_scores(data["comp"], data["band"], data["anchors"], data["transcript"])
+    except InterviewInputError as exc:
+        return JSONResponse(status_code=400, content={"message": str(exc)})
+    return _label_ai(result)
+
+
+class CapItemAnchor(BaseModel):
+    level: int = Field(ge=0, le=7)
+    hard: str = Field(max_length=600)
+    soft: str = Field(max_length=600)
+
+
+class CapItemsRequest(BaseModel):
+    comp: CapComp
+    skill: CapSkillRef
+    band: CapBand
+    anchor: CapItemAnchor
+    item_type: Literal["mcq", "sjt", "policy"]
+    n: int = Field(default=3, ge=1, le=5)
+
+
+@app.post("/api/cap-items", dependencies=[Depends(require_api_token)])
+async def cap_items(payload: CapItemsRequest):
+    """Agent 2: capability Tier 1 items (knowledge, SJT, C3 policy). Every item goes to SME review as pending."""
+    data = payload.model_dump()
+    items, failures = [], []
+    for _ in range(data["n"]):
+        try:
+            items.append(generate_cap_item(data["comp"], data["skill"], data["band"], data["anchor"], data["item_type"]))
+        except (RuntimeError, ValueError) as exc:
+            failures.append(security.redact(exc))
+            if "unavailable" in str(exc).lower() or isinstance(exc, RuntimeError):
+                break
+    if not items and failures:
+        return _ai_unavailable(RuntimeError(failures[0]), "cap_items")
+    return _label_ai({"items": items, "generated_by": "agent", "failures": len(failures)})
 
 
 @app.post("/api/resume-skills", dependencies=[Depends(require_api_token)])

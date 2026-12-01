@@ -11,7 +11,7 @@ from fastapi import HTTPException, Request
 from fastapi.templating import Jinja2Templates
 
 from domain import frameworks, governance
-from services import auth, db, lifecycle_store, progression, security
+from services import auth, db, licence, lifecycle_store, progression, role_grants, security
 
 BASE_DIR = Path(__file__).resolve().parents[1]
 DEBUG_MODE = os.getenv("TALENT360_DEBUG", "true").lower() in {"1", "true", "yes", "development"}
@@ -31,6 +31,15 @@ def _unread(user: dict | None) -> int:
         return 0  # render() also draws the error pages: a database fault must not break them
 
 
+def _self_approvals(user: dict | None) -> int:
+    if not user or role_grants.sod_mode() != "pilot":
+        return 0
+    try:
+        return len(role_grants.self_approvals(user["id"]))
+    except sqlite3.Error:
+        return 0
+
+
 def render(request: Request, template_name: str, status_code: int = 200, **context):
     user = auth.get_current_user(request)
     return templates.TemplateResponse(
@@ -45,6 +54,9 @@ def render(request: Request, template_name: str, status_code: int = 200, **conte
             "frameworks": frameworks.framework_options(),
             "csrf_token": security.ensure_csrf_token(request),
             "unread_notifications": _unread(user),
+            "role_notice": request.session.pop("flash_role", None) if user else None,
+            "self_approval_count": _self_approvals(user),
+            "pilot_licence": licence.banner(),
             **context,
         },
     )

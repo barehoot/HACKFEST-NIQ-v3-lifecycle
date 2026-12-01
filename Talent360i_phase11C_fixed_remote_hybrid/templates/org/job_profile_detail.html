@@ -67,6 +67,15 @@
   </article>
 </section>
 
+{% if band_panel %}
+<section class="lc-section"><article class="lc-card"><div class="lc-card-head"><div><h2>Band {{ band_panel.band.band_id }} · {{ band_panel.band.title }} · capability expectations</h2>
+  <p>From the GDO AI-era capability framework (read-only). DEEP = the band owns the call and is tested live; C3 is a pass / fail gate.</p></div></div>
+  <div class="table-wrap"><table class="compact"><thead><tr><th>Competency</th><th>Expected level</th><th>Depth</th></tr></thead><tbody>
+  {% for c in band_panel.rows %}<tr><td><b>{{ c.comp_id }}</b> {{ c.name }}</td><td>L{{ c.expected_level }}</td><td><span class="depth-chip depth-{{ (c.depth or '')|lower }}">{{ (c.depth or '')|replace('_', ' ') }}</span></td></tr>{% endfor %}
+  </tbody></table></div>
+</article></section>
+{% endif %}
+
 {% if d.trends %}
 <section class="lc-section"><article class="lc-card"><h2>Trends for {{ d.role.tower }}</h2>
   {% for t in d.trends %}<div class="trend"><span class="trend-dir {{ t.direction }}">{{ directions[t.direction] }}</span><div><b>{{ t.skill }}</b><p style="margin:3px 0 0;font-size:12.5px">{{ t.note }}</p></div></div>{% endfor %}

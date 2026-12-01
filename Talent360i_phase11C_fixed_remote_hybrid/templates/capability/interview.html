@@ -1,0 +1,30 @@
+{% extends 'base.html' %}{% set c = view.cycle %}{% set iv = view.interview %}
+{% block title %}Interview · {{ view.comp.comp_id }}{% endblock %}{% block breadcrumb %}Capability / Tier 2 interview{% endblock %}
+{% block content %}
+<a class="text-link" href="/cap/cycles/{{ c.cap_cycle_id }}">← Scorecard</a>
+<div class="page-heading" style="margin-top:8px"><div><p class="eyebrow">{{ c.cap_cycle_id }} · TIER 2 · {{ view.band.band_id }} · EXPECTED L{{ view.band.expected_level }} · {{ view.band.depth|replace('_', ' ') }}</p>
+  <h1>{{ view.comp.comp_id }} {{ view.comp.name }}</h1><p>“{{ view.comp.question }}” Answer with a real, specific example from your own work: what you did, how, and the result. Up to three follow-up questions. An assessor confirms every score.</p></div></div>
+{% if notice %}<div class="flash ok" role="status">{{ notice }}</div>{% endif %}
+
+<div class="pill-row">{% for t in view.targets %}{% set st = t.interview.status if t.interview else 'open' %}
+  <a class="badge {{ 'blue' if t.comp_id == view.comp.comp_id else ('success' if st != 'open' else '') }}" href="/cap/cycles/{{ c.cap_cycle_id }}/interview/{{ t.comp_id }}">{{ t.comp_id }} · {{ 'done' if st != 'open' else 'to do' }}</a>{% endfor %}</div>
+
+<section class="lc-section lc-card sim-thread">
+  {% for turn in iv.transcript %}
+  <div class="sim-turn {{ 'agent' if turn.role == 'agent' else 'you' }}" {{ 'id=latest' if loop.last }}>
+    <small>{{ 'Interviewer (AI)' if turn.role == 'agent' else 'You' }}</small><p>{{ turn.text }}</p></div>
+  {% else %}<div class="lc-empty">The interviewer is preparing the first question…</div>{% endfor %}
+</section>
+
+{% if iv.status == 'open' %}
+<form method="post" action="/cap/cycles/{{ c.cap_cycle_id }}/interview/{{ view.comp.comp_id }}" class="form-stack lc-card lc-section">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label>Your answer<textarea name="answer" rows="6" maxlength="3000" placeholder="Describe the situation, what you did and the result."></textarea></label>
+  <p class="lc-meta">Follow-ups used: {{ iv.probes_used }} of 3.</p>
+  <div class="pill-row"><button class="button primary" type="submit">Send answer</button>
+    <button class="button secondary" type="submit" name="finish" value="1">Send and finish this competency</button></div>
+</form>
+{% else %}
+<div class="flash ok">This interview is {{ iv.status }}. {% if iv.status == 'failed' %}The assessor will score it directly.{% endif %}</div>
+{% endif %}
+{% endblock %}

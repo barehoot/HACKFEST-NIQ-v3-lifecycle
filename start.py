@@ -214,7 +214,20 @@ def missing_demo_accounts():
         conn.close()
 
 
+def ensure_embedding_model():
+    """The packaged build ships Chroma's ONNX embedding model in models/: copy it to the user's
+    cache once, so resume matching works on a laptop with no internet access."""
+    import shutil
+
+    bundled = ROOT / "models" / "all-MiniLM-L6-v2"
+    target = Path.home() / ".cache" / "chroma" / "onnx_models" / "all-MiniLM-L6-v2"
+    if bundled.exists() and not (target / "onnx" / "model.onnx").exists():
+        shutil.copytree(bundled, target, dirs_exist_ok=True)
+        say("  embedding model copied to the local cache")
+
+
 def ensure_data(rebuild=False, reseed=False):
+    ensure_embedding_model()
     if rebuild or table_rows("role_master") == 0 or not CHROMA_PATH.exists():
         say("  building reference data from data/*.xlsx (first run takes a minute;")
         say("  build_chroma downloads a small ONNX embedding model once) ...")
@@ -225,6 +238,9 @@ def ensure_data(rebuild=False, reseed=False):
         run_script("seed_users.py")  # also adds demo accounts introduced by a newer build (hr, manager2, manager3)
     run_script("seed_question_bank.py")  # idempotent: dataset questions -> reusable bank
     run_script("seed_lifecycle.py")      # idempotent: v3 lifecycle demo data + status snapshot
+    run_script("seed_capability.py")     # idempotent: GDO AI-era capability framework + Tier 1 starter items
+    if os.getenv("TALENT360_PILOT", "").lower() in ("1", "true", "yes"):
+        run_script("seed_pilot.py")      # idempotent: the pilot lead's combined account (packaged pilot build)
     say(f"  database ready: {DB_PATH.relative_to(ROOT)} ({table_rows('users')} login accounts)")
 
 

@@ -1,0 +1,134 @@
+{% extends 'base.html' %}{% set i = d.intake %}
+{% block title %}JD · {{ i.role_name or i.file_name }}{% endblock %}{% block breadcrumb %}{{ current_user.role_label }} / JD upload / Review{% endblock %}
+{% block content %}
+{% set editable = i.status in ('draft', 'returned') %}
+<a class="text-link" href="/org/jd">← JDs</a>
+<div class="page-heading" style="margin-top:8px"><div><p class="eyebrow">{{ i.intake_id }} · {{ i.file_name }} · <span class="badge {{ 'success' if i.status == 'live' else 'blue' }}">{{ i.status }}</span>
+  · drafted by {{ {'agent': 'Agent 8 (AI)', 'rules': 'keyword rules', 'unavailable': 'hand (AI unavailable)'}.get(i.generated_by, '—') }}{% if i.self_approved %} · <span class="badge warning">self-approved in pilot mode</span>{% endif %}</p>
+  <h1>{{ i.role_name or 'Untitled role' }}</h1><p>Uploaded by {{ i.uploader_name }} (as {{ role_labels.get(i.uploaded_as, i.uploaded_as) }}). {{ i.ai_summary or '' }}</p></div>
+  {% if i.status == 'live' and i.role_id %}<a class="button primary" href="/org/job-profiles/{{ i.role_id }}">Open the live job profile →</a>{% endif %}</div>
+{% if notice %}<div class="flash ok" role="status">{{ notice }}</div>{% endif %}
+{% if error %}<div class="flash err" role="alert">{{ error }}</div>{% endif %}
+{% if i.status == 'returned' and i.decision_note %}<div class="flash warn"><b>Returned:</b> {{ i.decision_note }}</div>{% endif %}
+{% if i.status == 'publish_failed' %}<div class="flash err">Publishing stopped part-way{{ ': ' ~ i.publish_error if i.publish_error }}. Press Approve again to finish; nothing is duplicated.</div>{% endif %}
+
+<section class="jd-review lc-section">
+  <article class="lc-card jd-text"><div class="lc-card-head"><div><h2>Job description</h2><p>Hover a skill's quote to find it here.</p></div></div>
+    <pre id="jd-text">{{ i.jd_text }}</pre></article>
+
+  <div>
+    <article class="lc-card"><div class="lc-card-head"><div><h2>Role fields</h2></div></div>
+      <form method="post" action="/org/jd/{{ i.intake_id }}/fields" class="form-stack">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label>Role name<input name="role_name" value="{{ i.role_name or '' }}" maxlength="120" {{ 'disabled' if not editable }}></label>
+        <div class="two-col">
+          <label>Vertical<select name="tower" {{ 'disabled' if not editable }}>{% for t in d.towers %}<option {{ 'selected' if t == i.tower else '' }}>{{ t }}</option>{% endfor %}</select></label>
+          <label>Band<select name="band_id" {{ 'disabled' if not editable }}>{% for b in bands %}<option {{ 'selected' if b == i.band_id else '' }}>{{ b }}</option>{% endfor %}</select></label>
+        </div>
+        <div class="two-col">
+          <label>Department<select name="dept_id" {{ 'disabled' if not editable }}><option value="">—</option>{% for dep in d.departments %}<option value="{{ dep.dept_id }}" {{ 'selected' if dep.dept_id == i.dept_id else '' }}>{{ dep.name }}</option>{% endfor %}</select></label>
+          <label>Process group<input name="process_group" value="{{ i.process_group or '' }}" maxlength="80" {{ 'disabled' if not editable }}></label>
+        </div>
+        <label>Summary (30+ characters)<textarea name="summary" rows="3" maxlength="1000" {{ 'disabled' if not editable }}>{{ i.summary or '' }}</textarea></label>
+        <label>Responsibilities<textarea name="responsibilities" rows="3" maxlength="1500" {{ 'disabled' if not editable }}>{{ i.responsibilities or '' }}</textarea></label>
+        {% if editable %}<button class="button secondary" type="submit">Save fields</button>{% endif %}
+      </form>
+    </article>
+
+    <article class="lc-card lc-section"><div class="lc-card-head"><div><h2>Skills ({{ d.skills|length }})</h2><p>Accept, edit or dismiss each. "new" = not in the catalogue yet (the approver must hold HR or admin to add it).</p></div>
+      {% if editable %}<form method="post" action="/org/jd/{{ i.intake_id }}/redraft"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button secondary" type="submit">✦ Redraft with Agent 8</button></form>{% endif %}</div>
+      {% for s in d.skills %}
+      <div class="jd-skill status-{{ s.status }}" {% if s.jd_quote %}data-quote="{{ s.jd_quote }}"{% endif %}>
+        <p><b>{{ s.skill }}</b> <span class="badge {{ 'blue' if s.existing else 'warning' }}">{{ 'catalogue' if s.existing else 'new' }}</span>
+          <span class="badge">{{ s.source }}</span>{% if s.must_have %} <span class="badge danger">must-have</span>{% endif %}{% if s.comp_id %} <span class="badge purple">{{ s.comp_id }}</span>{% endif %}
+          <span class="badge {{ 'success' if s.status == 'accepted' else '' }}">{{ s.status }}</span>{% if s.edited %} <small>edited</small>{% endif %}</p>
+        {% if s.jd_quote %}<p class="jd-quote"><small>JD: “{{ s.jd_quote }}”</small></p>{% endif %}
+        {% if s.rationale %}<p><small>{{ s.rationale }}</small></p>{% endif %}
+        {% if s.decision_note %}<p><small>Note: {{ s.decision_note }}</small></p>{% endif %}
+        {% if editable %}
+        <form method="post" action="/org/jd/{{ i.intake_id }}/skills/{{ s.draft_skill_id }}/accept" class="jd-skill-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <label>Level<select name="target_level">{% for l in range(1, 6) %}<option value="{{ l }}" {{ 'selected' if l == s.target_level else '' }}>L{{ l }}</option>{% endfor %}</select></label>
+          <label class="inline-check"><input type="checkbox" name="is_critical" value="1" {{ 'checked' if s.is_critical }}> Critical</label>
+          <label>Comp<select name="comp_id"><option value="">—</option>{% for n in range(1, 13) if n != 3 %}<option value="C{{ n }}" {{ 'selected' if s.comp_id == 'C' ~ n else '' }}>C{{ n }}</option>{% endfor %}</select></label>
+          <label class="wide">Behaviour at the target level<input name="behavior_indicator" value="{{ s.behavior_indicator }}" maxlength="400"></label>
+          <button class="button primary" type="submit">{{ 'Save' if s.status == 'accepted' else 'Accept' }}</button>
+        </form>
+        {% if s.status != 'dismissed' %}
+        <form method="post" action="/org/jd/{{ i.intake_id }}/skills/{{ s.draft_skill_id }}/dismiss" class="jd-skill-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          {% if s.must_have %}<input name="note" placeholder="Why dismiss a must-have? (10+ characters)" maxlength="300">{% endif %}
+          <button class="button secondary" type="submit">Dismiss</button></form>
+        {% else %}
+        <form method="post" action="/org/jd/{{ i.intake_id }}/skills/{{ s.draft_skill_id }}/reopen"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button secondary" type="submit">Reopen</button></form>
+        {% endif %}
+        {% else %}<p><small>L{{ s.target_level }}{{ ' · critical' if s.is_critical }} · {{ s.behavior_indicator }}</small></p>{% endif %}
+      </div>
+      {% else %}<div class="lc-empty">No skills yet. Add them by hand below.</div>{% endfor %}
+      {% if editable %}
+      <details><summary>＋ Add a skill by hand</summary>
+        <form method="post" action="/org/jd/{{ i.intake_id }}/skills" class="form-stack">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <div class="two-col"><label>Skill<input name="skill" required maxlength="80"></label>
+            <label>Level<select name="target_level">{% for l in range(1, 6) %}<option value="{{ l }}" {{ 'selected' if l == 3 else '' }}>L{{ l }}</option>{% endfor %}</select></label></div>
+          <label>Behaviour at the target level (15+ characters)<input name="behavior_indicator" maxlength="400"></label>
+          <label class="inline-check"><input type="checkbox" name="is_critical" value="1"> Critical</label>
+          <button class="button secondary" type="submit">Add and accept</button>
+        </form>
+      </details>
+      {% endif %}
+    </article>
+
+    {% if d.band_panel %}
+    <article class="lc-card lc-section"><div class="lc-card-head"><div><h2>Band {{ i.band_id }} · capability expectations</h2><p>Read-only, from the GDO capability framework. Role skills and capability expectations sit together on the live profile.</p></div></div>
+      <div class="table-wrap"><table class="compact"><thead><tr><th>Competency</th><th>Expected</th><th>Depth</th></tr></thead><tbody>
+      {% for c in d.band_panel %}<tr><td>{{ c.comp_id }} {{ c.name }}</td><td>L{{ c.expected_level }}</td><td><span class="depth-chip depth-{{ (c.depth or '')|lower }}">{{ (c.depth or '')|replace('_', ' ') }}</span></td></tr>{% endfor %}
+      </tbody></table></div></article>
+    {% endif %}
+
+    <article class="lc-card lc-section"><div class="lc-card-head"><div><h2>Go-live checks</h2></div></div>
+      <ul class="lc-readiness">{% for c in d.checks %}<li class="{{ 'ok' if c.ok else 'todo' }}"><b>{{ '✓' if c.ok else '○' }} {{ c.label }}</b><small>{{ c.detail }}</small></li>{% endfor %}</ul>
+      <div class="pill-row">
+      {% if editable %}
+        <form method="post" action="/org/jd/{{ i.intake_id }}/submit"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button primary" type="submit">Submit for approval</button></form>
+      {% endif %}
+      {% if i.status in ('submitted', 'publish_failed') and can_approve %}
+        {% if own_upload and sod_mode == 'strict' %}<p class="lc-meta">You uploaded this JD: another leader or HR partner approves it.</p>
+        {% else %}
+        <form method="post" action="/org/jd/{{ i.intake_id }}/approve" class="form-stack"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input name="note" placeholder="Approval note (optional)" maxlength="600">
+          {% if own_upload %}<small class="tone-bad">Pilot mode: approving your own upload is allowed but flagged as a self-approval.</small>{% endif %}
+          <button class="button primary" type="submit">Approve and go live</button></form>
+        {% endif %}
+        {% if i.status == 'submitted' %}
+        <form method="post" action="/org/jd/{{ i.intake_id }}/return" class="form-stack"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input name="note" placeholder="What needs to change? (10+ characters)" maxlength="600" required minlength="10">
+          <button class="button secondary" type="submit">Return with a note</button></form>
+        {% endif %}
+      {% endif %}
+      {% if i.status not in ('live', 'discarded', 'publishing') %}
+        <form method="post" action="/org/jd/{{ i.intake_id }}/discard"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button secondary" type="submit" onclick="return confirm('Discard this draft?')">Discard</button></form>
+      {% endif %}
+      </div>
+    </article>
+  </div>
+</section>
+{% endblock %}
+{% block page_scripts %}
+<script>
+(function () {
+  var pre = document.getElementById('jd-text'); if (!pre) return;
+  var original = pre.textContent;
+  function esc(s) { return s.replace(/[&<>]/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;'}[c]; }); }
+  document.querySelectorAll('.jd-skill[data-quote]').forEach(function (el) {
+    el.addEventListener('mouseenter', function () {
+      var q = el.getAttribute('data-quote'), idx = original.toLowerCase().indexOf(q.toLowerCase());
+      if (idx < 0) return;
+      pre.innerHTML = esc(original.slice(0, idx)) + '<mark>' + esc(original.slice(idx, idx + q.length)) + '</mark>' + esc(original.slice(idx + q.length));
+      var m = pre.querySelector('mark'); if (m) m.scrollIntoView({block: 'nearest'});
+    });
+    el.addEventListener('mouseleave', function () { pre.textContent = original; });
+  });
+})();
+</script>
+{% endblock %}

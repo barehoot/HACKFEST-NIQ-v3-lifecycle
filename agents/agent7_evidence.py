@@ -88,6 +88,32 @@ def _skills_in(text, skills):
 _RULE_WEIGHTS = {"escalation": 2.0, "concern": 1.0, "appreciation": 1.5, "achievement": 1.0, "one_on_one": 1.0}
 
 
+COMP_IDS = tuple(f"C{n}" for n in range(1, 13))
+CHANNELS = ("work_sample", "artefact", "observation", "impact")
+_COMP_WORDS = {
+    "C1": ("validat", "quality check", " qc", "reconcil", "accuracy", "source check"),
+    "C2": ("automat", "prompt", "copilot", "agent", "macro", "python", "sql"),
+    "C3": ("confidential", "data policy", "restricted data", "privacy", "ai policy"),
+    "C4": ("upstream", "downstream", "spec", "data lineage", "dependency"),
+    "C5": ("on time", "deadline", "rft", "otd", "delivered", "right first time"),
+    "C6": ("decided", "decision", "trade-off", "hold", "release call"),
+    "C7": ("client", "customer"),
+    "C8": ("root cause", "rca", "5 whys", "fishbone", "quality walk"),
+    "C9": ("sop", "control", "checkpoint", "standard work", "simplif"),
+    "C10": ("escalat", "stakeholder", "communicat", "presented", "briefed"),
+    "C11": ("adoption", "rollout", "roll-out", "go-live", "change management"),
+    "C12": ("coach", "trained", "mentor", "onboard", "accreditation"),
+}
+
+
+def rules_comp_tags(text, kind):
+    low = " " + text.lower()
+    hits = sorted(((sum(low.count(w) for w in words), cid) for cid, words in _COMP_WORDS.items()), key=lambda p: (-p[0], int(p[1][1:])))
+    comp_ids = [cid for count, cid in hits if count][:2]
+    channel = "impact" if kind == "achievement" else "observation"
+    return comp_ids, channel
+
+
 def rules_classify(text, skills):
     low = text.lower()
     # Weighted keyword counts, so "thanks for catching the error" reads as appreciation
@@ -119,10 +145,16 @@ Classify it:
 - summary: one or two factual sentences (max {MAX_SUMMARY} characters) about what the employee did and its impact.
 - skills: the role skills the message shows evidence of (may be empty).
 - action_items: up to 3 follow-ups agreed in the message (may be empty).
+- comp_ids: up to 2 capability competencies the message gives evidence of (may be empty), from
+  C1 Data & AI Output Validation, C2 AI Fluency & Automation, C3 Responsible AI & Data Stewardship,
+  C4 Product & End-to-End Systems Knowledge, C5 Delivery & Operational Risk Ownership, C6 Judgment & Decision-Making,
+  C7 Client & Commercial Impact, C8 Root-Cause Diagnosis, C9 Process & Control Design, C10 Communication & Influence,
+  C11 Change Leadership & Adoption, C12 People Development.
+- channel: work_sample, artefact, observation or impact (what kind of evidence this is).
 - confidence: 0 to 1.{fb}
 
 Respond with ONLY this JSON object:
-{{"kind": "...", "sentiment": "...", "summary": "...", "skills": [], "action_items": [], "confidence": 0.8}}"""
+{{"kind": "...", "sentiment": "...", "summary": "...", "skills": [], "action_items": [], "comp_ids": [], "channel": "observation", "confidence": 0.8}}"""
 
 
 def verify(result, skills):
@@ -148,6 +180,12 @@ def verify(result, skills):
         failures.append(f"skills not in the role's list: {', '.join(str(b) for b in bad[:3])}")
     if not isinstance(result.get("action_items", []), list) or len(result.get("action_items") or []) > 3:
         failures.append("action_items must be a list of at most 3")
+    comp_ids = result.get("comp_ids", [])
+    if comp_ids is not None and (not isinstance(comp_ids, list) or len(comp_ids) > 2
+                                 or any(c not in COMP_IDS for c in comp_ids)):
+        failures.append("comp_ids must be at most 2 of C1-C12")
+    if result.get("channel") not in (None, *CHANNELS):
+        failures.append("channel must be work_sample, artefact, observation or impact")
     return {"passed": not failures, "failures": failures}
 
 
@@ -184,7 +222,11 @@ def classify(text, skills, source="outlook"):
         confidence = max(0.0, min(1.0, float(result.get("confidence") or 0)))
     except (TypeError, ValueError):
         confidence = 0.0
+    rule_comps, rule_channel = rules_comp_tags(text, result["kind"])
+    comp_ids = [c for c in (result.get("comp_ids") or []) if c in COMP_IDS][:2] if generated_by == "agent" else rule_comps
+    channel = result.get("channel") if generated_by == "agent" and result.get("channel") in CHANNELS else rule_channel
     return {
+        "comp_ids": comp_ids, "channel": channel,
         "kind": result["kind"], "sentiment": result["sentiment"],
         "summary": str(result["summary"]).strip()[:MAX_SUMMARY],
         "skills": [canonical[s.lower()] for s in result.get("skills") or [] if s.lower() in canonical][:4],

@@ -1,32 +1,55 @@
 {% extends 'base.html' %}{% block title %}{{ page_title }}{% endblock %}{% block breadcrumb %}Admin / Users{% endblock %}
 {% block content %}
-<div class="page-heading"><div><p class="eyebrow">PLATFORM ADMINISTRATION</p><h1>{{ page_title }}</h1><p>Real accounts and role assignment, backed by the users table. To give someone <b>HR access</b>, set their role to <i>HR Business Partner</i>; changing an employee's manager moves them to that manager's team in the leader and HR views straight away.</p></div>
+<div class="page-heading"><div><p class="eyebrow">PLATFORM ADMINISTRATION</p><h1>{{ page_title }}</h1><p>Real accounts and role assignment, backed by the users table. One account can hold a <b>primary role</b> plus <b>granted roles</b> (combined roles): the person switches between them from the <i>Acting as</i> menu in the header. Every grant needs a reason and is audited. Separation of duties: <b>{{ sod_mode }}</b> mode{{ ' (self-approvals are allowed but flagged)' if sod_mode == 'pilot' else ' (self-approvals are blocked)' }}.</p></div>
   <a class="btn-ghost" href="/admin/roles">What each role can do →</a></div>
 {% if notice %}<div class="flash ok" role="status">{{ notice }}</div>{% endif %}
+{% if error %}<div class="flash err" role="alert">{{ error }}</div>{% endif %}
 
 <div class="card table-card">
-<div class="table-wrap"><table><thead><tr><th>Name</th><th>Username</th><th>Email</th><th>Role</th><th>Manager</th><th>Update role</th></tr></thead><tbody>
+<div class="table-wrap"><table><thead><tr><th>Name</th><th>Username</th><th>Roles</th><th>Manager</th><th>Primary role</th><th>Access</th></tr></thead><tbody>
 {% for u in users %}
+{% set held = grants.get(u.user_id, []) %}
 <tr>
-  <td><b>{{ u.full_name }}</b><br><small>{{ u.job_title }}</small></td>
+  <td><b>{{ u.full_name }}</b><br><small>{{ u.job_title }}</small><br><small>{{ u.email }}</small></td>
   <td>{{ u.username }}</td>
-  <td>{{ u.email }}</td>
-  <td><span class="badge {{ 'purple' if u.role == 'hr' else 'blue' }}">{{ roles.get(u.role, u.role) }}</span></td>
+  <td><span class="badge {{ 'purple' if u.role == 'hr' else 'blue' }}" title="Primary role">{{ roles.get(u.role, u.role) }}</span>
+    {% for g in held %}<span class="badge outline" title="Granted: {{ g.reason }}">{{ roles.get(g.role, g.role) }}{% if g.expires_at %} · until {{ g.expires_at[:10] }}{% endif %}</span> {% endfor %}</td>
   <td>{{ u.manager_id or '—' }}</td>
   <td>
     <form method="post" action="/admin/users/{{ u.user_id }}/role" class="form-stack" style="display:flex;gap:8px;align-items:center">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <select name="role">{% for value, label in roles.items() %}<option value="{{ value }}" {{ 'selected' if value == u.role else '' }}>{{ label }}</option>{% endfor %}</select>
-      <select name="manager_id"><option value="">No manager</option>{% for m in managers %}<option value="{{ m.user_id }}" {{ 'selected' if m.user_id == u.manager_id else '' }}>{{ m.full_name }}</option>{% endfor %}</select>
+      <select name="role" aria-label="Primary role">{% for value, label in roles.items() %}<option value="{{ value }}" {{ 'selected' if value == u.role else '' }}>{{ label }}</option>{% endfor %}</select>
+      <select name="manager_id" aria-label="Manager"><option value="">No manager</option>{% for m in managers %}<option value="{{ m.user_id }}" {{ 'selected' if m.user_id == u.manager_id else '' }}>{{ m.full_name }}</option>{% endfor %}</select>
       <button class="button secondary" type="submit">Save</button>
     </form>
+  </td>
+  <td>
+    {% if u.role != 'admin' and u.user_id != current_user.id %}
+    <details><summary>Access{{ ' (' ~ held|length ~ ')' if held else '' }}</summary>
+      {% if held %}
+      <table class="compact"><thead><tr><th>Role</th><th>Reason</th><th>Granted</th><th>Expires</th><th></th></tr></thead><tbody>
+      {% for g in held %}<tr><td>{{ roles.get(g.role, g.role) }}</td><td><small>{{ g.reason }}</small></td>
+        <td><small>{{ g.granted_by_name or g.granted_by }} · {{ g.granted_at[:10] }}</small></td><td><small>{{ g.expires_at[:10] if g.expires_at else 'until revoked' }}</small></td>
+        <td><form method="post" action="/admin/grants/{{ g.grant_id }}/revoke"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="reason" value="Revoked from the users page"><button class="button secondary" type="submit">Revoke</button></form></td></tr>{% endfor %}
+      </tbody></table>
+      {% endif %}
+      <form method="post" action="/admin/users/{{ u.user_id }}/grants" class="form-stack">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label>Grant role<select name="role">{% for value, label in grantable.items() if value != u.role and value not in held|map(attribute='role')|list %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></label>
+        <label>Reason (10+ characters)<input name="reason" required minlength="10" placeholder="e.g. 14-day capability pilot, acts as HRBP"></label>
+        <label>Expires (optional)<input type="date" name="expires_at"></label>
+        <button class="button primary" type="submit">Grant</button>
+      </form>
+    </details>
+    {% else %}<small>—</small>{% endif %}
   </td>
 </tr>
 {% else %}<tr><td colspan="6" class="empty">No users yet.</td></tr>{% endfor %}
 </tbody></table></div>
 </div>
 
-<div class="card" style="margin-top:24px;max-width:640px">
+<div class="card" style="margin-top:24px;max-width:680px">
 <div class="card-label-row"><span>CREATE USER</span></div>
 <form method="post" action="/admin/users" class="form-stack">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -37,7 +60,14 @@
   </div>
   <div class="two-col">
     <label>Password<input type="password" name="password" required></label>
-    <label>Role<select name="role">{% for value, label in roles.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></label>
+    <label>Primary role<select name="role">{% for value, label in roles.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></label>
+  </div>
+  <fieldset><legend>Extra roles (combined roles; never Administrator)</legend>
+    {% for value, label in grantable.items() %}<label class="inline-check"><input type="checkbox" name="extra_roles" value="{{ value }}"> {{ label }}</label> {% endfor %}
+  </fieldset>
+  <div class="two-col">
+    <label>Reason for the extra roles<input name="grant_reason" placeholder="14-day capability pilot, lead acts as HRBP, Leader and SME"></label>
+    <label>Extra roles expire (optional)<input type="date" name="grant_expires_at"></label>
   </div>
   <div class="two-col">
     <label>Department<input name="department"></label>

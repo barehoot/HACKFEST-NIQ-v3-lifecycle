@@ -316,6 +316,97 @@ def print_question_agent_summary(blueprint, max_items=None):
         print()
 
 
+# ---------------------------------------------------------------------------
+# Capability framework items (Tier 1): knowledge MCQ, situational-judgement (SJT) and
+# C3 policy items, each tagged comp_id + skill_code and grounded on one behaviour anchor.
+# Every item goes to SME review as pending; nothing is used until an SME approves it.
+# ---------------------------------------------------------------------------
+
+ITEM_TYPES = ("mcq", "sjt", "policy")
+CAP_ITEM_SYSTEM_PROMPT = """You write capability-assessment items for a data-operations organisation (retail \
+and consumer measurement data, AI-supported workflows). Items test observable behaviour at a stated level, never \
+vocabulary. Always respond with ONLY a single JSON object, no prose, no markdown code fences."""
+
+
+def _cap_text(value, limit):
+    import security  # noqa: E402 -- agents/security, on sys.path via AGENTS_DIR
+
+    return security.sanitize_prompt_text(value, limit) if isinstance(value, str) else ""
+
+
+def verify_cap_item(item, item_type, anchor_level):
+    """Deterministic checks: 4 distinct options of 3-200 chars, a 40-600 char stem, a key in A-D,
+    an SJT's distinct best and worst keys, and grounded_on naming the anchor level used."""
+    failures = []
+    if not isinstance(item, dict):
+        return ["response must be a JSON object"]
+    stem = str(item.get("stem") or "").strip()
+    if not 40 <= len(stem) <= 600:
+        failures.append("stem must be 40-600 characters")
+    options = item.get("options")
+    if not isinstance(options, list) or len(options) != 4:
+        failures.append("exactly 4 options")
+    else:
+        texts = [str(o or "").strip() for o in options]
+        if any(not 3 <= len(t) <= 200 for t in texts):
+            failures.append("each option must be 3-200 characters")
+        if len({t.lower() for t in texts}) != 4:
+            failures.append("no option may repeat")
+    keys = ("A", "B", "C", "D")
+    if item_type == "sjt":
+        best, worst = item.get("best_key"), item.get("worst_key")
+        if best not in keys or worst not in keys or best == worst:
+            failures.append("sjt needs distinct best_key and worst_key in A-D")
+    elif item.get("correct_option") not in keys:
+        failures.append("correct_option must be A, B, C or D")
+    if str(item.get("grounded_on") or "").strip() != f"L{anchor_level}":
+        failures.append(f"grounded_on must be 'L{anchor_level}'")
+    return failures
+
+
+def _cap_item_prompt(comp, skill, band, anchor, item_type, failures=None):
+    kind = {"mcq": "a knowledge multiple-choice question with ONE correct option",
+            "sjt": "a situational-judgement item: a realistic work scenario and four possible responses; mark the BEST and the WORST response",
+            "policy": "a responsible-AI / data-policy question with ONE correct option (data classification, client confidentiality, approved AI use, leakage, bias, human sign-off)"}[item_type]
+    feedback = ("\n\nYour previous answer failed these checks -- fix every one:\n" + "\n".join(f"- {f}" for f in failures)) if failures else ""
+    keys = '"best_key": "B", "worst_key": "D"' if item_type == "sjt" else '"correct_option": "B"'
+    return f"""Write {kind}.
+
+Competency: {_cap_text(comp.get('comp_id'), 4)} {_cap_text(comp.get('name'), 120)} -- "{_cap_text(comp.get('question'), 200)}"
+Skill: {_cap_text(skill.get('skill_code'), 3)} ({_cap_text(skill.get('kind'), 5)}) {_cap_text(skill.get('name'), 200)}
+Band: {_cap_text(band.get('band_id'), 4)} {_cap_text(band.get('title'), 80)}; level L{int(anchor.get('level', 3))}
+Behaviour anchor at that level -- HARD: {_cap_text(anchor.get('hard'), 500)} SOFT: {_cap_text(anchor.get('soft'), 400)}
+
+Rules: stem 40-600 characters; exactly 4 options of 3-200 characters, all plausible, none repeated; no real client
+or personal data; set grounded_on to "L{int(anchor.get('level', 3))}".{feedback}
+
+Respond with ONLY this JSON object:
+{{"stem": "...", "options": ["...", "...", "...", "..."], {keys}, "grounded_on": "L{int(anchor.get('level', 3))}", "rationale": "..."}}"""
+
+
+def generate_cap_item(comp, skill, band, anchor, item_type):
+    """Returns a pending item dict, or raises ValueError when the model can't produce a checked item
+    after one revision (there is no rules fallback for item writing: an SME writes it instead)."""
+    if item_type not in ITEM_TYPES:
+        raise ValueError("Unknown item type.")
+    level = int(anchor.get("level", 3))
+    result = call_llm_json(CAP_ITEM_SYSTEM_PROMPT, _cap_item_prompt(comp, skill, band, anchor, item_type), agent="A2")
+    failures = verify_cap_item(result, item_type, level)
+    if failures:
+        result = call_llm_json(CAP_ITEM_SYSTEM_PROMPT, _cap_item_prompt(comp, skill, band, anchor, item_type, failures), agent="A2")
+        failures = verify_cap_item(result, item_type, level)
+    if failures:
+        raise ValueError("The item failed its checks twice: " + "; ".join(failures[:3]))
+    options = [str(o).strip() for o in result["options"]]
+    return {"question_id": f"CQ-{uuid.uuid4().hex[:10].upper()}", "item_type": item_type,
+            "comp_id": comp.get("comp_id"), "skill_code": skill.get("skill_code"), "skill_name": skill.get("name"),
+            "band_id": band.get("band_id"), "level": level, "stem": str(result["stem"]).strip(), "options": options,
+            "correct_option": result.get("best_key") if item_type == "sjt" else result.get("correct_option"),
+            "best_key": result.get("best_key"), "worst_key": result.get("worst_key"),
+            "rationale": str(result.get("rationale") or "")[:400], "grounded_on": f"L{level}",
+            "sme_review_status": "Pending SME Review"}
+
+
 if __name__ == "__main__":
     # Windows terminals default stdout to cp1252, which chokes on
     # Unicode characters (en-dashes, smart quotes, etc.) that LLM output

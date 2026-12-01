@@ -158,7 +158,14 @@ def classify(text: str, skills: list[str], source: str) -> dict:
         "action_items": [sanitise_text(a, 200) for a in result.get("action_items") or [] if isinstance(a, str)][:3],
         "confidence": result.get("confidence"),
         "generated_by": result.get("generated_by") or "unavailable",
+        # GDO capability tags (Agent 7): at most 2 competencies C1-C12, and the evidence channel.
+        "comp_ids": [c for c in (result.get("comp_ids") or []) if isinstance(c, str) and c in COMP_IDS][:2],
+        "channel": result.get("channel") if result.get("channel") in CHANNELS else None,
     }
+
+
+COMP_IDS = tuple(f"C{n}" for n in range(1, 13))
+CHANNELS = ("work_sample", "artefact", "observation", "impact")
 
 
 # ---------------------------------------------------------------------------

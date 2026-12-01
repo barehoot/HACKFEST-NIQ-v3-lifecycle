@@ -1,0 +1,41 @@
+{% extends 'base.html' %}{% block title %}Capability Cycles{% endblock %}{% block breadcrumb %}Capability / Cycles{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">GDO AI-ERA CAPABILITY FRAMEWORK</p><h1>Capability cycles</h1>
+  <p>Set each person's band, then start a cycle: a <b>baseline</b> at their band, a <b>promotion</b> to the next band on their track, or a <b>lateral</b> move across tracks. The assessor confirms Tier 2 scores and can never be the person assessed.</p></div>
+  <a class="btn-ghost" href="/cap/heatmap">Team heatmap →</a></div>
+{% if notice %}<div class="flash ok" role="status">{{ notice }}</div>{% endif %}
+{% if error %}<div class="flash err" role="alert">{{ error }}</div>{% endif %}
+
+{% if people %}
+<section class="lc-grid-2 lc-section">
+  <article class="lc-card"><div class="lc-card-head"><div><h2>Set a band</h2><p>Bands are set by hand on the pilot laptop (Workday feeds them in the enterprise phase).</p></div></div>
+    <form method="post" id="band-form" class="form-stack" action="/cap/bands">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label>Person<select name="person">{% for p in people %}<option value="{{ p.user_id }}">{{ p.full_name }} ({{ role_labels.get(p.role, p.role) }}){{ ' · ' ~ person_bands[p.user_id] if p.user_id in person_bands else ' · no band' }}</option>{% endfor %}</select></label>
+      <label>Band<select name="band_id">{% for b in bands %}<option value="{{ b.band_id }}">{{ b.band_id }} · {{ b.title }}</option>{% endfor %}</select></label>
+      <button class="button secondary" type="submit">Save band</button>
+    </form>
+  </article>
+  <article class="lc-card"><div class="lc-card-head"><div><h2>Start a cycle</h2><p>Tier 1 (test + C3 gate + seeded-error pack) → Tier 2 (AI interview) → assessor confirms → decision.</p></div></div>
+    <form method="post" action="/cap/cycles" class="form-stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label>Person<select name="person_id">{% for p in people if p.user_id in person_bands %}<option value="{{ p.user_id }}">{{ p.full_name }} · {{ person_bands[p.user_id] }}</option>{% endfor %}</select></label>
+      <label>Target band (blank = baseline at their band)<select name="target_band"><option value="">Baseline (same band)</option>{% for b in bands %}<option value="{{ b.band_id }}">{{ b.band_id }} · {{ b.title }}</option>{% endfor %}</select></label>
+      <label>Assessor<select name="assessor_id" required><option value="">Choose…</option>{% for a in assessors %}<option value="{{ a.user_id }}">{{ a.full_name }} ({{ role_labels.get(a.role, a.role) }})</option>{% endfor %}</select></label>
+      <button class="button primary" type="submit">Start cycle</button>
+    </form>
+  </article>
+</section>
+{% endif %}
+
+<section class="lc-section lc-card">
+  <div class="lc-card-head"><div><h2>Cycles</h2></div></div>
+  {% if cycles %}
+  <div class="table-wrap"><table><thead><tr><th>Person</th><th>Band</th><th>Purpose</th><th>Stage / verdict</th><th>Assessor</th><th>Started</th><th></th></tr></thead><tbody>
+  {% for c in cycles %}<tr><td><b>{{ c.person_name }}</b><br><small>{{ c.cap_cycle_id }}</small></td><td>{{ c.current_band }} → <b>{{ c.target_band }}</b></td>
+    <td>{{ c.purpose|title }}</td><td>{{ verdicts[c.cap_cycle_id] }}</td><td>{{ c.assessor_name or '—' }}</td><td><small>{{ c.created_at[:10] }}</small></td>
+    <td><a class="button secondary" href="/cap/cycles/{{ c.cap_cycle_id }}">Open</a></td></tr>{% endfor %}
+  </tbody></table></div>
+  {% else %}<div class="lc-empty">No cycles yet.</div>{% endif %}
+</section>
+{% endblock %}

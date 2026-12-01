@@ -1,0 +1,17 @@
+{% extends 'base.html' %}{% block title %}Capability Framework{% endblock %}{% block breadcrumb %}Capability / Framework{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">{{ fw.framework_id }} · {{ fw.source }}</p><h1>{{ fw.name }}</h1>
+  <p>12 competencies in 5 clusters, two tracks (specialist B2-P7, management M5-M7). Gold outline = DEEP (the band owns the call, tested live, every skill 3+). C3 is a pass / fail gate at every band.</p></div></div>
+
+<section class="lc-section lc-card"><div class="lc-card-head"><div><h2>Expected proficiency by competency and band</h2></div></div>
+  <div class="table-wrap"><table class="cap-heatmap framework"><thead><tr><th>Competency</th>{% for b in bands %}<th title="{{ b.title }}">{{ b.band_id }}</th>{% endfor %}</tr></thead><tbody>
+  {% for c in comps %}<tr><td><b>{{ c.comp_id }}</b> {{ c.name }}<br><small>{{ c.cluster }} · “{{ c.question }}”</small></td>
+    {% for b in bands %}{% set e = expectations[b.band_id][c.comp_id] %}<td><span class="lvl l{{ e.expected_level }} {{ 'deep' if e.depth == 'DEEP' else '' }} {{ 'gate' if e.depth == 'GATE' else '' }}" title="{{ e.depth|replace('_', ' ') }}">{{ e.expected_level }}</span></td>{% endfor %}</tr>{% endfor %}
+  </tbody></table></div>
+</section>
+
+<section class="lc-grid-3 lc-section">
+  {% for b in bands %}<article class="lc-card"><p class="eyebrow">{{ b.band_id }} · {{ b.stage }}</p><h2>{{ b.title }}</h2>
+    <p><b>Scope:</b> {{ b.scope }}</p><p><b>Decision rights:</b> {{ b.decision_rights }}</p><p><small><b>Not expected to:</b> {{ b.not_expected }}</small></p></article>{% endfor %}
+</section>
+{% endblock %}

@@ -41,7 +41,7 @@ sys.path.insert(0, str(AGENTS_DIR))
 import security  # noqa: E402
 from llm_client import call_llm_json  # noqa: E402
 
-MODES = ("role", "catalogue")
+MODES = ("role", "catalogue", "jd")
 MAX_ROLE_ITEMS = 10
 MAX_CATALOGUE_ITEMS = 6
 MAX_CRITICAL = 3
@@ -55,7 +55,8 @@ already exist in the catalogue; propose a new skill only when nothing in the cat
 indicators describe observable work at the stated proficiency level (1 awareness ... 5 strategic authority). \
 Always respond with ONLY a single JSON object, no prose, no markdown code fences."""
 
-_GRADE_TARGET = {"B1": 2, "B2": 2, "B3": 3, "B4": 3, "P1": 3, "P2": 3, "P3": 4, "P4": 4, "P5": 5, "M1": 4, "M2": 5}
+_GRADE_TARGET = {"B1": 2, "B2": 2, "B3": 3, "B4": 3, "P1": 3, "P2": 3, "P3": 4, "P4": 4, "P5": 5, "P6": 5, "P7": 5,
+                 "M1": 4, "M2": 5, "M5": 4, "M6": 5, "M7": 5}
 _STOP = {"and", "the", "for", "with", "from", "into", "that", "this", "work", "role", "team", "job", "management",
          "processing", "process", "skills", "skill", "level", "using", "including", "across", "ensure", "ensures"}
 _WORD_RE = re.compile(r"[a-z0-9&+#]{3,}")
@@ -328,6 +329,192 @@ def verify_catalogue(result, payload):
 
 
 # ---------------------------------------------------------------------------
+# JD mode: an uploaded job description + the basic skills the uploader typed -> the
+# role's fields and skills, catalogue first, each agent skill justified by a JD quote.
+# ---------------------------------------------------------------------------
+
+MAX_JD_SKILLS, MIN_JD_SKILLS = 12, 3
+COMP_IDS = tuple(f"C{n}" for n in range(1, 13))
+JD_SYSTEM_PROMPT = """You are a skills architect for a data-operations organisation. You read a job description \
+and draft the job profile: its fields and the role-specific and technical skills it needs. Prefer skills that \
+already exist in the catalogue; propose a new skill only when nothing in the catalogue covers it. Every skill you \
+add must be justified by words copied exactly from the job description. Always respond with ONLY a single JSON \
+object, no prose, no markdown code fences."""
+
+
+def _norm(text):
+    return " ".join(str(text or "").lower().split())
+
+
+def _jd_prompt(payload, failures=None):
+    basics = "\n".join(f"- {b['skill']} (level {b['level'] or 'any'}, {'must-have' if b['must'] else 'nice-to-have'})"
+                       for b in payload["basic_skills"]) or "(none)"
+    comps = ", ".join(f"{c['comp_id']} {c['name']}" for c in payload["competencies"] if c["comp_id"] != "C3") or "(none)"
+    return f"""Draft the job profile from this job description.
+
+{security.wrap_untrusted("job_description", payload["jd_text"], 6000)}
+
+Band: {payload["band"] or "(not given)"} -- default target level {payload["default_level"]} for a skill the JD doesn't pin down.
+Vertical: {payload["tower"]}. Proposed role name: {payload["role_name"] or "(propose one from the JD)"}
+
+Skills the uploader already knows the role needs (keep EVERY must-have, with source "basic" and the typed level when given):
+{basics}
+
+Skill catalogue (reuse these names exactly when one fits; existing: true):
+{_catalogue_lines(payload["catalogue"], with_capability=True)}
+
+Capability competencies a skill may be tagged with (comp_id, optional; never C3):
+{comps}
+
+Rules:
+- {MIN_JD_SKILLS}-{MAX_JD_SKILLS} skills in total, no duplicates; at most {MAX_CRITICAL} critical.
+- source: "basic" for the uploader's skills, "agent" for the ones you add.
+- existing: true only for an exact catalogue name; a new skill is named in 2-6 words.
+- target_level: integer 1-5.
+- behavior_indicator: one concrete sentence (20-400 characters) of observable work at the target level in THIS job.
+- jd_quote: for every "agent" skill, words copied EXACTLY from the job description that justify it.
+- role_name 3-120 characters; summary 30-1000 characters written from the JD; responsibilities up to 1500 characters.{_feedback(failures)}
+
+Respond with ONLY this JSON object:
+{{"role_name": "...", "process_group": "...", "summary": "...", "responsibilities": "...", "skills": [{{"skill": "...", "existing": true, "source": "agent", "capability": "...", "comp_id": "C1", "target_level": 3, "is_critical": false, "behavior_indicator": "...", "rationale": "...", "jd_quote": "..."}}], "summary_note": "..."}}"""
+
+
+def verify_jd(result, payload):
+    failures = []
+    if not isinstance(result, dict) or not isinstance(result.get("skills"), list):
+        return {"passed": False, "failures": ["response must be an object with a skills list"]}
+    name = str(result.get("role_name") or "").strip()
+    if not 3 <= len(name) <= 120:
+        failures.append("role_name must be 3-120 characters")
+    if len(str(result.get("summary") or "").strip()) < 30:
+        failures.append("summary must be at least 30 characters")
+    skills = result["skills"]
+    if not MIN_JD_SKILLS <= len(skills) <= MAX_JD_SKILLS:
+        failures.append(f"{MIN_JD_SKILLS}-{MAX_JD_SKILLS} skills")
+    catalogue = {c["skill"].lower() for c in payload["catalogue"]}
+    jd = _norm(payload["jd_text"])
+    seen, critical = set(), 0
+    for item in skills:
+        if not isinstance(item, dict) or not _name_ok(item.get("skill")):
+            failures.append("every skill needs a 2-80 character name")
+            continue
+        skill = item["skill"].strip()
+        low = skill.lower()
+        if low in seen:
+            failures.append(f"'{skill}' appears twice")
+        seen.add(low)
+        if bool(item.get("existing")) != (low in catalogue):
+            failures.append(f"'{skill}': existing must be {'true' if low in catalogue else 'false'}")
+        level = item.get("target_level")
+        if not isinstance(level, int) or isinstance(level, bool) or not 1 <= level <= 5:
+            failures.append(f"'{skill}': target_level must be an integer 1-5")
+        if not 20 <= len(str(item.get("behavior_indicator") or "").strip()) <= 400:
+            failures.append(f"'{skill}': behavior_indicator must be 20-400 characters")
+        critical += bool(item.get("is_critical"))
+        comp = item.get("comp_id")
+        if comp not in (None, "") and (comp not in COMP_IDS or comp == "C3"):
+            failures.append(f"'{skill}': comp_id must be C1-C12 and never C3 (a gate competency)")
+        if item.get("source", "agent") != "basic":
+            quote = _norm(item.get("jd_quote"))
+            if not quote or quote not in jd:
+                failures.append(f"'{skill}': jd_quote must be copied exactly from the job description")
+    if critical > MAX_CRITICAL:
+        failures.insert(0, f"at most {MAX_CRITICAL} critical skills")
+    for basic in payload["basic_skills"]:
+        if basic["must"] and basic["skill"].lower() not in seen:
+            failures.append(f"must-have basic skill '{basic['skill']}' is missing (keep it with source \"basic\")")
+    return {"passed": not failures, "failures": failures[:12]}
+
+
+def _basic_item(basic, payload, catalogue):
+    match = catalogue.get(basic["skill"].lower())
+    level = basic["level"] or payload["default_level"]
+    return {"skill": match["skill"] if match else basic["skill"], "existing": bool(match), "source": "basic",
+            "capability": (match or {}).get("capability") or "Technical Expertise", "comp_id": None,
+            "target_level": level, "is_critical": False, "behavior_indicator": "",
+            "rationale": "Named by the uploader as a skill the role needs.", "jd_quote": ""}
+
+
+def rules_jd(payload):
+    """Basic skills first, then catalogue skills ranked by word overlap with the JD (top 8)."""
+    catalogue = {c["skill"].lower(): c for c in payload["catalogue"]}
+    out = [_basic_item(b, payload, catalogue) for b in payload["basic_skills"]]
+    taken = {i["skill"].lower() for i in out}
+    jd_words = _words(payload["jd_text"])
+    scored = sorted(((len(_words(c["skill"]) & jd_words), c) for c in payload["catalogue"] if c["skill"].lower() not in taken),
+                    key=lambda p: (-p[0], p[1]["skill"]))
+    for overlap, item in [p for p in scored if p[0]][:8]:
+        if len(out) >= MAX_JD_SKILLS:
+            break
+        out.append({"skill": item["skill"], "existing": True, "source": "rules", "capability": item.get("capability") or "Technical Expertise",
+                    "comp_id": None, "target_level": payload["default_level"], "is_critical": False, "behavior_indicator": "",
+                    "rationale": f"The job description mentions {overlap} of its key terms.", "jd_quote": ""})
+    for item in out[:2]:
+        item["is_critical"] = True
+    lines = [line.strip() for line in payload["jd_text"].splitlines() if line.strip()]
+    sentences = re.split(r"(?<=[.!?])\s+", " ".join(payload["jd_text"].split()))
+    summary = " ".join(sentences[:3])[:1000]
+    return {"role_name": payload["role_name"] or (lines[0][:120] if lines else "New job profile"), "process_group": "",
+            "summary": summary if len(summary) >= 30 else (summary + " (summary to be completed by the reviewer)")[:1000],
+            "responsibilities": "", "skills": out,
+            "summary_note": "Matched from the catalogue by keywords (the AI was unavailable or failed its checks)."}
+
+
+def _finish_jd(result, payload):
+    catalogue = {c["skill"].lower(): c for c in payload["catalogue"]}
+    basics = {b["skill"].lower(): b for b in payload["basic_skills"]}
+    out = []
+    for item in result["skills"][:MAX_JD_SKILLS]:
+        name = item["skill"].strip()
+        match = catalogue.get(name.lower())
+        basic = basics.get(name.lower())
+        level = item.get("target_level") if isinstance(item.get("target_level"), int) else payload["default_level"]
+        if basic and basic["level"]:
+            level = basic["level"]  # the uploader's typed level wins
+        comp = item.get("comp_id") if item.get("comp_id") in COMP_IDS and item.get("comp_id") != "C3" else None
+        out.append({"skill": match["skill"] if match else name[:80], "existing": bool(match),
+                    "source": "basic" if basic else "agent",
+                    "capability": _clean(item.get("capability"), 60) or (match or {}).get("capability") or "Technical Expertise",
+                    "comp_id": comp, "target_level": max(1, min(5, level)), "is_critical": bool(item.get("is_critical")),
+                    "behavior_indicator": str(item.get("behavior_indicator") or "").strip()[:400],
+                    "rationale": str(item.get("rationale") or "").strip()[:300],
+                    "jd_quote": str(item.get("jd_quote") or "").strip()[:300]})
+    return out
+
+
+def advise_jd(payload):
+    generated_by, llm_calls, result, verification = "agent", 0, None, None
+    flags = security.detect_injection(payload["jd_text"])
+    if flags:
+        security.audit("prompt_injection_suspected", actor="A8", outcome="flagged", stream="llm",
+                       resource="skill_advice_jd", details={"indicators": flags})
+    try:
+        result = call_llm_json(JD_SYSTEM_PROMPT, _jd_prompt(payload), agent="A8")
+        llm_calls = 1
+        verification = verify_jd(result, payload)
+        if not verification["passed"]:
+            result = call_llm_json(JD_SYSTEM_PROMPT, _jd_prompt(payload, verification["failures"]), agent="A8")
+            llm_calls = 2
+            verification = verify_jd(result, payload)
+    except (RuntimeError, ValueError) as exc:
+        security.audit("a8_skill_advice_jd", actor="A8", outcome="llm_unavailable", details={"error": security.redact(exc)})
+        verification = {"passed": False, "failures": ["the model was unavailable"]}
+    if verification["passed"]:
+        skills = _finish_jd(result, payload)
+    else:
+        generated_by = "rules"
+        result = rules_jd(payload)
+        skills = result["skills"]
+    return {"mode": "jd", "role_name": str(result.get("role_name") or payload["role_name"] or "").strip()[:120],
+            "process_group": str(result.get("process_group") or "").strip()[:80],
+            "summary": str(result.get("summary") or "").strip()[:1000],
+            "responsibilities": str(result.get("responsibilities") or "").strip()[:1500],
+            "summary_note": str(result.get("summary_note") or "").strip()[:300],
+            "skills": skills, "generated_by": generated_by, "llm_calls": llm_calls, "injection_flags": flags,
+            "failures": [] if verification["passed"] else verification["failures"]}
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
@@ -349,6 +536,23 @@ def _normalise_payload(payload):
         clean["max_items"] = max(1, min(clean["max_items"], int(payload.get("max_items") or clean["max_items"])))
     except (TypeError, ValueError):
         pass
+    if mode == "jd":
+        jd_text = security.sanitize_prompt_text(payload.get("jd_text") or "", 6000) if isinstance(payload.get("jd_text"), str) else ""
+        if len(jd_text) < 100:
+            raise SkillAdviceInputError("The job description text is too short.")
+        basics = []
+        for item in (payload.get("basic_skills") or [])[:15]:
+            name = _clean((item or {}).get("skill"), 80)
+            if 2 <= len(name) and name.lower() not in {b["skill"].lower() for b in basics}:
+                level = item.get("level")
+                basics.append({"skill": name, "level": level if isinstance(level, int) and 1 <= level <= 5 else None,
+                               "must": bool(item.get("must", True))})
+        band = _clean(payload.get("band"), 4).upper()
+        clean.update(jd_text=jd_text, basic_skills=basics, band=band, role_name=_clean(payload.get("role_name"), 120),
+                     default_level=_GRADE_TARGET.get(band, 3),
+                     competencies=[{"comp_id": _clean(c.get("comp_id"), 4), "name": _clean(c.get("name"), 120)}
+                                   for c in (payload.get("competencies") or [])[:12] if isinstance(c, dict)])
+        return clean
     if mode == "role":
         clean.update(role_name=_clean(payload.get("role_name"), 120), grade=_clean(payload.get("grade"), 20),
                      summary=_clean(payload.get("summary"), 1000), responsibilities=_clean(payload.get("responsibilities"), 1500),
@@ -394,7 +598,9 @@ def advise(payload):
     """Returns {"mode", "summary", "skills", "generated_by", "llm_calls", "injection_flags"}."""
     payload = _normalise_payload(payload or {})
     mode = payload["mode"]
-    untrusted = " ".join([payload.get("summary", ""), payload.get("responsibilities", ""), payload.get("skills_text", ""),
+    if mode == "jd":
+        return advise_jd(payload)
+    untrusted =" ".join([payload.get("summary", ""), payload.get("responsibilities", ""), payload.get("skills_text", ""),
                           payload.get("focus", ""), " ".join(t["note"] for t in payload["trends"])])
     flags = security.detect_injection(untrusted)
     if flags:

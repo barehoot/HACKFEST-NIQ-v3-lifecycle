@@ -144,9 +144,23 @@ def list_managers() -> list[dict]:
 
 
 def create_user(*, username: str, email: str, password: str, full_name: str, role: str,
-                 department: str = "", job_title: str = "", manager_id: str | None = None) -> dict:
+                 department: str = "", job_title: str = "", manager_id: str | None = None,
+                 roles: list[str] | tuple[str, ...] = (), grant_reason: str = "", grant_expires_at: str | None = None,
+                 granted_by: dict | None = None) -> dict:
+    """Creates the account and, for roles beyond the primary one, one grant each -- in ONE
+    transaction: an invalid grant (e.g. admin) leaves no account behind."""
+    from services import role_grants
+
     user_id = f"{role[:2].upper()}-{uuid.uuid4().hex[:8].upper()}"
+    extra = [r for r in dict.fromkeys(roles) if r != role]
+    checked = []
+    for extra_role in extra:  # every rule is checked before anything is written
+        reason, expiry = role_grants.validate_grant({"role": role, "full_name": full_name}, extra_role, reason=grant_reason,
+                                                    expires_at=grant_expires_at, by=granted_by or {},
+                                                    existing=(role, *[r for r, _, _ in checked]))
+        checked.append((extra_role, reason, expiry))
     password_hash = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+    role_grants.ensure_schema()
     conn = get_conn()
     try:
         conn.execute(
@@ -157,10 +171,20 @@ def create_user(*, username: str, email: str, password: str, full_name: str, rol
             (user_id, username.strip().lower(), email.strip().lower(), password_hash, full_name, role,
              department, job_title, manager_id or None),
         )
+        for extra_role, reason, expiry in checked:
+            role_grants.insert_grant(conn, user_id, extra_role, reason, expiry, granted_by["id"])
         conn.commit()
-        return get_user(user_id)
     finally:
         conn.close()
+    return get_user(user_id)
+
+
+def users_with_role(role: str) -> list[dict]:
+    """Everyone who holds the role, primary or granted (combined roles)."""
+    from services import role_grants
+
+    ids = set(role_grants.user_ids_holding(role))
+    return [u for u in list_users() if u["user_id"] in ids]
 
 
 def update_user_role(user_id: str, role: str, manager_id: str | None = None) -> bool:

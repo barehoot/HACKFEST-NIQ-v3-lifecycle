@@ -1,0 +1,41 @@
+{% extends 'base.html' %}{% block title %}JD Upload to Skills{% endblock %}{% block breadcrumb %}{{ current_user.role_label }} / JD upload{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">ORGANISATION DESIGN · JD TO SKILLS</p><h1>Upload a job description</h1>
+  <p>Upload the JD and type the few skills you already know the role needs. <b>Agent 8</b> drafts the full set of role-specific and technical skills, preferring the catalogue, each backed by words from the JD. A person reviews every skill, and a <b>second person approves</b> before the job profile goes live.</p></div></div>
+{% if notice %}<div class="flash ok" role="status">{{ notice }}</div>{% endif %}
+{% if error %}<div class="flash err" role="alert">{{ error }}</div>{% endif %}
+
+<section class="lc-grid-2 lc-section">
+<article class="lc-card">
+<form method="post" action="/org/jd" enctype="multipart/form-data" class="form-stack">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label>JD file (PDF, DOCX or TXT, max 2 MB)<input type="file" name="jd_file" accept=".pdf,.docx,.txt" required></label>
+  <div class="two-col">
+    <label>Vertical<select name="tower" required>{% for t in towers %}<option value="{{ t }}" {{ 'selected' if form.tower == t else '' }}>{{ t }}</option>{% endfor %}</select></label>
+    <label>Band<select name="band_id" required>{% for b in bands %}<option value="{{ b }}" {{ 'selected' if form.band_id == b else '' }}>{{ b }}</option>{% endfor %}</select></label>
+  </div>
+  <div class="two-col">
+    <label>Department (optional)<select name="dept_id"><option value="">—</option>{% for d in departments %}<option value="{{ d.dept_id }}" {{ 'selected' if form.dept_id == d.dept_id else '' }}>{{ d.name }}</option>{% endfor %}</select></label>
+    <label>Role name (optional; Agent 8 proposes one)<input name="role_name" maxlength="120" value="{{ form.role_name or '' }}"></label>
+  </div>
+  <fieldset><legend>Basic skills requirement (0-15)</legend>
+    <table class="compact"><thead><tr><th>Skill</th><th>Level</th><th>Must-have</th></tr></thead><tbody>
+    {% for n in range(8) %}<tr><td><input name="basic_skill_{{ n }}" maxlength="80" value="{{ form['basic_skill_' ~ n] or '' }}" aria-label="Basic skill {{ n + 1 }}"></td>
+      <td><select name="basic_level_{{ n }}" aria-label="Level"><option value="">any</option>{% for l in range(1, 6) %}<option value="{{ l }}">L{{ l }}</option>{% endfor %}</select></td>
+      <td><input type="checkbox" name="basic_must_{{ n }}" value="1" checked aria-label="Must-have"></td></tr>{% endfor %}
+    </tbody></table>
+  </fieldset>
+  <button class="button primary" type="submit">Upload and draft with Agent 8</button>
+  <small>The file is read in memory and not kept: only its text (with emails and phone numbers removed) and a fingerprint are stored.</small>
+</form>
+</article>
+
+<article class="lc-card"><div class="lc-card-head"><div><h2>Recent JDs</h2></div></div>
+  {% if recent %}<div class="table-wrap"><table><thead><tr><th>JD</th><th>Status</th><th>By</th></tr></thead><tbody>
+  {% for r in recent %}<tr><td><a href="/org/jd/{{ r.intake_id }}">{{ r.role_name or r.file_name }}</a><br><small>{{ r.intake_id }} · {{ r.band_id or '' }} · {{ r.accepted }} accepted</small></td>
+    <td><span class="badge {{ 'success' if r.status == 'live' else ('warning' if r.status in ('submitted', 'returned') else ('danger' if r.status in ('publish_failed', 'extract_failed') else 'blue')) }}">{{ r.status }}</span>{% if r.self_approved %} <span class="badge warning" title="Approved by the uploader in pilot mode">self-approved</span>{% endif %}</td>
+    <td><small>{{ r.uploader_name }}</small></td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<div class="lc-empty">No JDs uploaded yet.</div>{% endif %}
+</article>
+</section>
+{% endblock %}

@@ -680,6 +680,214 @@ def generate_evidence_report(case_studies, answers, mcq_score_result, role_name,
     }
 
 
+# ---------------------------------------------------------------------------
+# Interview mode (GDO capability framework, Tier 2): a structured interview at the
+# expected level of one competency, then a 1-3-5 draft per skill with verbatim quotes.
+# The draft is a suggestion: the assessor confirms or changes every score.
+# ---------------------------------------------------------------------------
+
+INTERVIEW_SYSTEM_PROMPT = """You are a structured interviewer for a capability assessment in a data-operations \
+organisation. You assess one competency at the person's expected level, using the behaviour anchors you are given. \
+Ask about real, specific past work (what they did, how, with what result); never lead, never hint at the anchors, \
+never give feedback or a score to the candidate. Always respond with ONLY a single JSON object, no prose, no markdown code fences."""
+
+DRAFT_SYSTEM_PROMPT = """You draft capability scores from an interview transcript against behaviour anchors. Score \
+each skill 1-5 against the band's expected level: 3 = consistently shows the expected-level behaviour, 1 = behaves \
+like the level below, 5 = already shows next-level behaviour more than once (2 and 4 sit between). Every score must \
+quote the candidate's own words exactly. A person confirms every score; you only draft. Always respond with ONLY a \
+single JSON object, no prose, no markdown code fences."""
+
+
+class InterviewInputError(ValueError):
+    pass
+
+
+def _iv_clean(value, limit):
+    return security.sanitize_prompt_text(value, limit) if isinstance(value, str) else ""
+
+
+def _normalise_interview(comp, band, anchors, transcript):
+    if not isinstance(comp, dict) or not isinstance(band, dict) or not isinstance(anchors, dict):
+        raise InterviewInputError("comp, band and anchors are required.")
+    try:
+        expected = int(band.get("expected_level"))
+    except (TypeError, ValueError) as exc:
+        raise InterviewInputError("band.expected_level must be 1-6.") from exc
+    if not 1 <= expected <= 6:
+        raise InterviewInputError("band.expected_level must be 1-6.")
+    clean_anchors = {}
+    for level in (expected - 1, expected, expected + 1):
+        text = anchors.get(str(level)) or anchors.get(level) or {}
+        clean_anchors[level] = {"hard": _iv_clean(text.get("hard"), 500), "soft": _iv_clean(text.get("soft"), 400)}
+    skills = [{"skill_code": s.get("skill_code"), "kind": s.get("kind"), "name": _iv_clean(s.get("name"), 200)}
+              for s in comp.get("skills") or [] if isinstance(s, dict) and s.get("skill_code") in ("H1", "H2", "S1")]
+    turns = []
+    for turn in (transcript or [])[: 2 * MAX_PROBES + 2]:
+        if isinstance(turn, dict) and turn.get("role") in ("agent", "candidate") and isinstance(turn.get("text"), str):
+            turns.append({"role": turn["role"], "text": security.sanitize_prompt_text(turn["text"], security.MAX_ANSWER_CHARS)})
+    return {"comp_id": _iv_clean(comp.get("comp_id"), 4), "name": _iv_clean(comp.get("name"), 120),
+            "question": _iv_clean(comp.get("question"), 200), "skills": skills,
+            "band_id": _iv_clean(band.get("band_id"), 4), "title": _iv_clean(band.get("title"), 80),
+            "scope": _iv_clean(band.get("scope"), 200), "expected": expected, "anchors": clean_anchors, "transcript": turns}
+
+
+def _iv_anchor_block(p):
+    lines = []
+    for level in (p["expected"] - 1, p["expected"], p["expected"] + 1):
+        label = {p["expected"] - 1: "below (score 1)", p["expected"]: "expected (score 3)", p["expected"] + 1: "above (score 5)"}[level]
+        a = p["anchors"][level]
+        lines.append(f"- L{level} {label}: HARD: {a['hard']} SOFT: {a['soft']}")
+    return "\n".join(lines)
+
+
+def _iv_transcript_block(p):
+    out = []
+    for i, turn in enumerate(p["transcript"]):
+        if turn["role"] == "agent":
+            out.append(f"Interviewer: {turn['text']}")
+        else:
+            out.append(security.wrap_untrusted(f"candidate_turn_{i}", turn["text"], security.MAX_ANSWER_CHARS))
+    return "\n".join(out) or "(no conversation yet)"
+
+
+def rules_opening_question(p):
+    """Deterministic opening question built from the expected-level anchor (used when the model is unavailable)."""
+    hard = p["anchors"][p["expected"]]["hard"].rstrip(".")
+    first = hard[:1].lower() + hard[1:] if hard else "handled this kind of work"
+    return (f"{p['name']} ({p['question']}) Tell me about a specific recent piece of work where you {first}. "
+            "What was the situation, what exactly did you do, and what was the result?")
+
+
+RULES_PROBES = (
+    "What did you personally check, decide or change, and what evidence did you use?",
+    "What would you do differently next time, and how did you make sure the issue didn't recur?",
+    "Who else was involved, and how did you bring them along or escalate?",
+)
+
+
+def interview_turn(comp, band, anchors, transcript, probes_left):
+    """Returns {"question", "done", "generated_by"}: the opening question when the transcript is
+    empty, else ONE follow-up aimed at the gap between anchors E-1 and E+1, or done=True."""
+    p = _normalise_interview(comp, band, anchors, transcript)
+    probes_left = max(0, min(MAX_PROBES, int(probes_left or 0)))
+    opening = not p["transcript"]
+    if not opening and probes_left <= 0:
+        return {"question": "", "done": True, "generated_by": "rules"}
+    candidate_text = " ".join(t["text"] for t in p["transcript"] if t["role"] == "candidate")
+    flags = security.detect_injection(candidate_text)
+    if flags:
+        security.audit("prompt_injection_suspected", actor="A4", outcome="flagged", stream="llm",
+                       resource="cap_interview_turn", details={"indicators": flags})
+    if opening:
+        task = ("Write the ONE opening question for this interview, at the expected level: ask for a specific, recent "
+                "example that would show the expected-level behaviour (hard and soft).")
+    else:
+        task = (f"Decide whether the answers so far give enough concrete evidence to place the person against the "
+                f"anchors below (between the level below and the level above). If yes, set done to true. If not, ask ONE "
+                f"short follow-up probing the most important missing evidence. {probes_left} probe(s) left.")
+    prompt = f"""Competency: {p['comp_id']} {p['name']} -- "{p['question']}"
+Band: {p['band_id']} {p['title']} (scope: {p['scope']}); expected level L{p['expected']}.
+Skills assessed: {"; ".join(f"{s['skill_code']} ({s['kind']}) {s['name']}" for s in p['skills'])}
+
+Behaviour anchors (never reveal them):
+{_iv_anchor_block(p)}
+
+Conversation so far:
+{_iv_transcript_block(p)}
+
+{task}
+
+Respond with ONLY this JSON object:
+{{"question": "...", "done": false}}"""
+    try:
+        result = call_llm_json(INTERVIEW_SYSTEM_PROMPT, prompt, agent="A4")
+        question = str(result.get("question") or "").strip()
+        done = bool(result.get("done")) and not opening
+        if done:
+            return {"question": "", "done": True, "generated_by": "agent"}
+        if not 15 <= len(question) <= 800:
+            raise ValueError("question length")
+        return {"question": question, "done": False, "generated_by": "agent"}
+    except (RuntimeError, ValueError) as exc:
+        security.audit("a4_cap_interview", actor="A4", outcome="rules_fallback", details={"error": security.redact(exc)})
+    if opening:
+        return {"question": rules_opening_question(p), "done": False, "generated_by": "rules"}
+    asked = MAX_PROBES - probes_left
+    return {"question": RULES_PROBES[min(asked, len(RULES_PROBES) - 1)], "done": False, "generated_by": "rules"}
+
+
+def _norm_text(text):
+    return " ".join(str(text or "").split()).lower()
+
+
+def verify_cap_draft(result, p):
+    failures = []
+    skills = result.get("skills") if isinstance(result, dict) else None
+    if not isinstance(skills, list):
+        return ["response must be an object with a skills list"]
+    codes = sorted(s.get("skill_code") for s in skills if isinstance(s, dict))
+    if codes != ["H1", "H2", "S1"]:
+        failures.append("score exactly H1, H2 and S1, once each")
+    said = " ".join(_norm_text(t["text"]) for t in p["transcript"] if t["role"] == "candidate")
+    for s in skills:
+        if not isinstance(s, dict):
+            continue
+        code, score, level = s.get("skill_code"), s.get("score"), s.get("anchor_level")
+        if not isinstance(score, int) or isinstance(score, bool) or not 1 <= score <= 5:
+            failures.append(f"{code}: score must be an integer 1-5")
+            continue
+        quote = _norm_text(s.get("quote"))
+        if not 8 <= len(quote) <= 300 or quote not in said:
+            failures.append(f"{code}: quote must be 8-300 characters copied word for word from a candidate turn")
+        expected_level = p["expected"] - 1 if score <= 2 else (p["expected"] + 1 if score == 5 else p["expected"])
+        if level != expected_level:
+            failures.append(f"{code}: anchor_level must be {expected_level} for score {score}")
+    return failures[:10]
+
+
+def draft_scores(comp, band, anchors, transcript):
+    """Returns {"skills": [{"skill_code", "score", "quote", "anchor_level", "why"}], "generated_by"}.
+    Verified deterministically, revised once; on a second failure generated_by='rules' with no scores
+    (the assessor scores from the transcript)."""
+    p = _normalise_interview(comp, band, anchors, transcript)
+    if not any(t["role"] == "candidate" for t in p["transcript"]):
+        return {"skills": [], "generated_by": "rules", "note": "no candidate answers"}
+
+    def build(failures=None):
+        feedback = ("\n\nYour previous answer failed these checks -- fix every one:\n" + "\n".join(f"- {f}" for f in failures)) if failures else ""
+        return f"""Competency: {p['comp_id']} {p['name']}; band {p['band_id']} {p['title']}, expected level L{p['expected']}.
+Skills: {"; ".join(f"{s['skill_code']} ({s['kind']}) {s['name']}" for s in p['skills'])}
+
+Behaviour anchors:
+{_iv_anchor_block(p)}
+
+Interview transcript:
+{_iv_transcript_block(p)}
+
+Rules:
+- One entry per skill H1, H2, S1. Hard skills (H1, H2) are judged on what the person can do; S1 on how they behave.
+- score 1-5 against the expected level; anchor_level = L{p['expected'] - 1} for scores 1-2, L{p['expected']} for 3-4, L{p['expected'] + 1} for 5.
+- quote: 8-300 characters copied EXACTLY from the candidate's own words that justify the score.
+- why: one sentence linking the quote to the anchor.{feedback}
+
+Respond with ONLY this JSON object:
+{{"skills": [{{"skill_code": "H1", "score": 3, "quote": "...", "anchor_level": {p['expected']}, "why": "..."}}]}}"""
+
+    try:
+        result = call_llm_json(DRAFT_SYSTEM_PROMPT, build(), agent="A4")
+        failures = verify_cap_draft(result, p)
+        if failures:
+            result = call_llm_json(DRAFT_SYSTEM_PROMPT, build(failures), agent="A4")
+            failures = verify_cap_draft(result, p)
+        if not failures:
+            return {"skills": [{"skill_code": s["skill_code"], "score": s["score"], "quote": " ".join(str(s["quote"]).split())[:300],
+                                "anchor_level": s["anchor_level"], "why": str(s.get("why") or "")[:400]}
+                               for s in result["skills"]], "generated_by": "agent"}
+    except (RuntimeError, ValueError) as exc:
+        security.audit("a4_cap_draft", actor="A4", outcome="llm_unavailable", details={"error": security.redact(exc)})
+    return {"skills": [], "generated_by": "rules", "note": "assessor to score"}
+
+
 def print_evidence_report(report):
     """Test helper: prints a readable summary, matching agents/'s style."""
     print(f"=== Agent 4 -- {report['role_name']} ({report['role_id']}) ===")

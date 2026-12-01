@@ -10,18 +10,19 @@ import sqlite3
 from datetime import date
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from services import (api_client, auth, coding, db, engagement, insights, integrity, lifecycle_store, performance, probation,
-                      progression, question_bank, schedule, security, tni)
+from services import (api_client, auth, coding, db, engagement, insights, integrity, licence, lifecycle_store, performance, probation,
+                      progression, question_bank, role_grants, schedule, security, tni)
 from services.backend_api import BackendAPIError
 from domain import demo_data, frameworks, a4_evidence, governance
-from routes import career, hr, lifecycle_people, lifecycle_self, org_admin, platform
-from routes.web import employee_scope, manager_scope, render
+from routes import account, capability, career, hr, jd_intake, lifecycle_people, lifecycle_self, org_admin, platform
+from routes.web import employee_scope, manager_scope, render, templates
 
 BASE_DIR = Path(__file__).resolve().parent
 DEBUG_MODE = os.getenv("TALENT360_DEBUG", "true").lower() in {"1", "true", "yes", "development"}
@@ -90,12 +91,56 @@ async def security_headers(request: Request, call_next):
     return response
 
 
+@app.middleware("http")
+async def pilot_licence_gate(request: Request, call_next):
+    """Packaged pilot build only (licence_config.json present): after the licence period every
+    page sends the user to the lock screen until the unlock password is entered."""
+    path = request.url.path
+    if licence.enabled() and not path.startswith(("/static/", "/licence")) and licence.status()["locked"]:
+        if request.method == "GET":
+            return RedirectResponse("/licence", status_code=303)
+        return HTMLResponse("Talent 360i is locked: the pilot period has ended.", status_code=423)
+    return await call_next(request)
+
+
+@app.get("/licence", include_in_schema=False)
+def licence_page(request: Request):
+    state = licence.status(refresh=True)
+    if not state.get("locked"):
+        return RedirectResponse("/", status_code=303)
+    return templates.TemplateResponse(request=request, name="licence/locked.html", status_code=423,
+                                      context={"csrf_token": security.ensure_csrf_token(request), "state": state,
+                                               "error": request.session.pop("licence_error", None),
+                                               "blocked": licence.attempts_blocked()})
+
+
+@app.post("/licence/unlock", include_in_schema=False)
+def licence_unlock(request: Request, password: Annotated[str, Form()] = "", csrf_token: Annotated[str, Form()] = ""):
+    security.validate_csrf(request, csrf_token)
+    if licence.unlock(password):
+        governance.record_audit("anonymous", "anonymous", "licence_renewed", "/licence/unlock")
+        request.session.clear()
+        return RedirectResponse("/login", status_code=303)
+    governance.record_audit("anonymous", "anonymous", "licence_unlock_failed", "/licence/unlock", outcome="denied")
+    request.session["licence_error"] = ("Too many wrong attempts. Wait five minutes and try again." if licence.attempts_blocked()
+                                        else "That password is not right.")
+    return RedirectResponse("/licence", status_code=303)
+
+
 @app.exception_handler(HTTPException)
 async def http_exception_handler(request: Request, exc: HTTPException):
     if exc.status_code == 401:
         return auth.login_redirect()
     if exc.status_code == 403:
-        return render(request, "errors/403.html", status_code=403)
+        # Combined roles: a form posted in the wrong hat offers "Switch to <role> and go back".
+        allowed = getattr(request.state, "allowed_roles", None) or []
+        referer = urlsplit(request.headers.get("referer", ""))
+        back = referer.path if referer.netloc in ("", request.url.netloc) and referer.path.startswith("/") else ""
+        detail = str(exc.detail or "")
+        return render(request, "errors/403.html", status_code=403,
+                      switch_roles=[(r, auth.USER_ROLES.get(r, r)) for r in allowed],
+                      back_path=back if not back.startswith("//") else "",
+                      message=detail if detail not in ("Access restricted", "Invalid or missing CSRF token") else None)
     if exc.status_code == 404:
         return render(request, "errors/404.html", status_code=404)
     return HTMLResponse(html.escape(str(exc.detail)), status_code=exc.status_code)
@@ -117,7 +162,7 @@ async def internal_error_handler(request: Request, exc: Exception):
 # performance page, job profiles / verticals / departments / skill catalogue /
 # onboarding, the HR workspace, and platform routes (notifications, SME coding
 # challenges, integrations, health).
-for _module in (lifecycle_people, lifecycle_self, org_admin, hr, career, platform):
+for _module in (lifecycle_people, lifecycle_self, org_admin, hr, career, platform, account, capability, jd_intake):
     app.include_router(_module.router)
 
 
@@ -1202,10 +1247,16 @@ def admin_page(request: Request, template: str, title: str):
 
 @app.get("/admin/dashboard")
 def admin_dashboard(request: Request, user: dict = Depends(auth.require_role("admin"))): return admin_page(request, "admin/dashboard.html", "Administration")
+def admin_users_page(request: Request, status_code: int = 200, error: str | None = None):
+    return render(request, "admin/users.html", status_code=status_code, page_title="User Management",
+                  users=api_client.get_all_users(), managers=api_client.get_manager_options(), roles=auth.USER_ROLES,
+                  grantable={r: auth.USER_ROLES[r] for r in role_grants.GRANTABLE}, grants=role_grants.grants_by_user(),
+                  sod_mode=role_grants.sod_mode(), notice=request.session.pop("flash", None), error=error)
+
+
 @app.get("/admin/users")
 def admin_users(request: Request, user: dict = Depends(auth.require_role("admin"))):
-    return render(request, "admin/users.html", page_title="User Management", users=api_client.get_all_users(), managers=api_client.get_manager_options(), roles=auth.USER_ROLES,
-                  notice=request.session.pop("flash", None))
+    return admin_users_page(request)
 
 @app.post("/admin/users")
 def admin_create_user(
@@ -1214,6 +1265,8 @@ def admin_create_user(
     full_name: Annotated[str, Form()], role: Annotated[str, Form()],
     department: Annotated[str, Form()] = "", job_title: Annotated[str, Form()] = "",
     manager_id: Annotated[str | None, Form()] = None,
+    extra_roles: Annotated[list[str], Form()] = [],  # noqa: B006 -- FastAPI form default
+    grant_reason: Annotated[str, Form()] = "", grant_expires_at: Annotated[str, Form()] = "",
     csrf_token: Annotated[str, Form()] = "",
     user: dict = Depends(auth.require_role("admin")),
 ):
@@ -1228,19 +1281,58 @@ def admin_create_user(
         raise HTTPException(400, str(exc))
     if manager_id and manager_id not in {m["user_id"] for m in api_client.get_manager_options()}:
         raise HTTPException(400, "Unknown manager")
+    extras = [security.clean_form_text(r, 20) for r in extra_roles[:6] if r]
     try:
-        created = api_client.create_portal_user(
+        created = db.create_user(
             username=clean_username, email=clean_email,
             password=password, full_name=security.clean_form_text(full_name, 120), role=role,
             department=security.clean_form_text(department, 120), job_title=security.clean_form_text(job_title, 120),
-            manager_id=manager_id or None,
+            manager_id=manager_id or None, roles=extras, grant_reason=grant_reason,
+            grant_expires_at=security.clean_form_text(grant_expires_at, 40) or None, granted_by=user,
         )
+    except role_grants.RoleGrantError as exc:
+        return admin_users_page(request, status_code=403 if exc.code in ("RG_FORBIDDEN", "RG_SELF") else 400, error=str(exc))
     except sqlite3.IntegrityError:
         raise HTTPException(400, "A user with that username or email already exists.")
-    governance.record_audit(user["id"], user["role"], "user_created", "/admin/users", details={"new_user_id": created["user_id"], "role": role})
+    governance.record_audit(user["id"], user["role"], "user_created", "/admin/users",
+                            details={"new_user_id": created["user_id"], "role": role, "extra_roles": ",".join(extras)})
+    for extra in extras:
+        governance.record_audit(user["id"], user["role"], "role_granted", "/admin/users",
+                                details={"user_id": created["user_id"], "role": extra})
     if role == "employee":
         performance.refresh([created["user_id"]], escalate=False)  # shows up under their manager straight away
     return RedirectResponse("/admin/users", status_code=303)
+
+
+@app.post("/admin/users/{user_id}/grants")
+def admin_grant_role(request: Request, user_id: str, role: Annotated[str, Form()] = "", reason: Annotated[str, Form()] = "",
+                     expires_at: Annotated[str, Form()] = "", csrf_token: Annotated[str, Form()] = "",
+                     user: dict = Depends(auth.require_role("admin"))):
+    security.validate_csrf(request, csrf_token)
+    target_id = security.clean_form_text(user_id, 80)
+    role = security.clean_form_text(role, 20)
+    try:
+        role_grants.grant(target_id, role, reason=reason, expires_at=security.clean_form_text(expires_at, 40) or None, by=user)
+    except role_grants.RoleGrantError as exc:
+        return admin_users_page(request, status_code=403 if exc.code in ("RG_FORBIDDEN", "RG_SELF") else 400, error=str(exc))
+    warning = ""
+    if role == "leader" and not lifecycle_store.departments_led_by(target_id):
+        warning = " They lead no department yet: set it in HR Attributes / Job Profiles, or their leader views show an empty scope."
+    request.session["flash"] = f"Granted {auth.USER_ROLES.get(role, role)} to {target_id}.{warning}"
+    return RedirectResponse("/admin/users", status_code=303)
+
+
+@app.post("/admin/grants/{grant_id}/revoke")
+def admin_revoke_grant(request: Request, grant_id: str, reason: Annotated[str, Form()] = "", csrf_token: Annotated[str, Form()] = "",
+                       user: dict = Depends(auth.require_role("admin"))):
+    security.validate_csrf(request, csrf_token)
+    try:
+        row = role_grants.revoke(security.clean_form_text(grant_id, 40), by=user, reason=reason or "Revoked by an administrator")
+    except role_grants.RoleGrantError as exc:
+        return admin_users_page(request, status_code=403 if exc.code in ("RG_FORBIDDEN", "RG_SELF") else 400, error=str(exc))
+    request.session["flash"] = f"Revoked {auth.USER_ROLES.get(row['role'], row['role'])} from {row['user_id']}."
+    return RedirectResponse("/admin/users", status_code=303)
+
 
 @app.post("/admin/users/{user_id}/role")
 def admin_update_user_role(request: Request, user_id: str, role: Annotated[str, Form()], manager_id: Annotated[str | None, Form()] = None, csrf_token: Annotated[str, Form()] = "", user: dict = Depends(auth.require_role("admin"))):
@@ -1252,7 +1344,8 @@ def admin_update_user_role(request: Request, user_id: str, role: Annotated[str, 
         raise HTTPException(400, "You cannot remove your own administrator role.")
     if manager_id and manager_id not in {m["user_id"] for m in api_client.get_manager_options()}:
         raise HTTPException(400, "Unknown manager")
-    api_client.update_portal_user(target_id, role, manager_id or None)
+    # Same transaction: a primary role the user already held as a grant ends that grant.
+    role_grants.set_primary_role(target_id, role, manager_id or None, user["id"])
     governance.record_audit(user["id"], user["role"], "user_role_changed", f"/admin/users/{target_id}/role",
                             details={"new_role": role, "manager_id": manager_id or None})
     if role == "employee":

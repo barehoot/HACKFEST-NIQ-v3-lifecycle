@@ -35,6 +35,11 @@ class JobProfileError(ValueError):
     pass
 
 
+# GDO bands (B2, P3-P7, M5-M7), with the dataset's legacy B1-B4 grades still valid.
+_GRADE = r"(?:B2|P[3-7]|M[5-7]|B[1-4])"
+GRADE_RE = re.compile(rf"{_GRADE}(?:/{_GRADE})*")
+
+
 def _slug(text: str) -> str:
     return re.sub(r"_+", "_", re.sub(r"[^a-z0-9]+", "_", text.lower())).strip("_")[:60]
 
@@ -107,7 +112,7 @@ def create_department(*, name: str, tower: str, description: str, leader_id: str
     name = sanitise_text(name, 80)
     if len(name) < 2:
         raise JobProfileError("Give the department a name.")
-    if leader_id and (db.get_user(leader_id) or {}).get("role") != "leader":
+    if leader_id and leader_id not in store.user_ids_with_role("leader"):  # a granted leader can lead too
         raise JobProfileError("Choose a leader for the department.")
     dept_id = store.create_department(name=name, tower=tower if tower in towers() else None,
                                       description=sanitise_text(description, 400), leader_id=leader_id, created_by=user["id"])
@@ -120,8 +125,8 @@ def validate_role_fields(*, name: str, grade: str, summary: str) -> None:
     """The job fields every new profile needs; checked before anything is created."""
     if len(sanitise_text(name, 120)) < 3:
         raise JobProfileError("Give the job a name.")
-    if not re.fullmatch(r"[BP]\d(/[BP]\d)*", sanitise_text(grade, 20).upper()):
-        raise JobProfileError("Grade looks like B3, B4, P3 or a range such as B3/B4.")
+    if not GRADE_RE.fullmatch(sanitise_text(grade, 20).upper()):
+        raise JobProfileError("Grade is a band (B2, P3-P7, M5-M7) or a range such as P4/P5 (legacy B1-B4 still accepted).")
     if len(sanitise_text(summary, 1000)) < 30:
         raise JobProfileError("Write a short role summary (30+ characters) -- resume matching uses it.")
 
@@ -188,7 +193,7 @@ def request_change(role_id: str, *, action: str, skill: str, form: dict, reason:
     if user["role"] in EDITOR_ROLES:
         _apply(change_id, user["id"], "Applied by the editor who made it.")
         return {"change_id": change_id, "applied": True}
-    editors = [u["user_id"] for u in db.list_users() if u["role"] in EDITOR_ROLES]
+    editors = sorted({uid for r in EDITOR_ROLES for uid in store.user_ids_with_role(r)} - {user["id"]})
     engagement.notify(editors, "job_change", f"Skill requirement proposal: {detail['role']['role_name']}",
                       f"{ACTIONS[action]} · {skill}. {reason}", f"/org/job-profiles/{role_id}")
     return {"change_id": change_id, "applied": False}
@@ -208,7 +213,13 @@ def decide_change(change_id: str, decision: str, note: str, user: dict) -> None:
     change = store.get_skill_change(change_id)
     if not change or change["status"] != "proposed":
         raise JobProfileError("This proposal has already been decided.")
+    from services import role_grants  # SoD: a manager-hat proposal approved in a leader hat is a self-approval
+
+    self_approved = role_grants.sod_check("requirement_change_decide", user["id"], origin_id=change["proposed_by"],
+                                          item_id=change_id, active_role=user["role"])
     note = sanitise_text(note, 600)
+    if self_approved:
+        note = (note + " [self-approved in pilot mode]").strip()
     if decision == "approve":
         _apply(change_id, user["id"], note or "Approved.")
     elif decision == "reject":

@@ -1,0 +1,56 @@
+{% extends 'base.html' %}{% set c = paper.cycle %}
+{% block title %}Tier 1 · {{ c.target_band }}{% endblock %}{% block breadcrumb %}Capability / Tier 1{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">{{ c.cap_cycle_id }} · TIER 1 · TARGET {{ c.target_band }}</p><h1>Tier 1 · online test</h1>
+  <p>Three parts: knowledge and situational-judgement questions, the C3 Responsible-AI gate (pass / fail), and a seeded-error data pack. Scores are worked out arithmetically, no AI. Submit once.</p></div></div>
+
+<div class="proctor-bar" role="status"><b>Integrity</b><span class="pb-note">Work on your own, without AI tools or other people. Copy and paste are blocked; leaving this page is counted and recorded with your answers.</span>
+  <span class="pb-item">Left the page: <b id="t1-away">0</b></span></div>
+
+<form method="post" action="/cap/cycles/{{ c.cap_cycle_id }}/tier1" class="form-stack cap-tier1" id="tier1-form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="integrity_away" id="t1-away-field" value="0">
+  <input type="hidden" name="integrity_paste" id="t1-paste-field" value="0">
+
+  <section class="lc-section lc-card"><div class="lc-card-head"><div><h2>Part A · questions ({{ paper.questions|length }})</h2>
+    <p>For <b>situational</b> items, pick the response you would actually choose. C3 items decide the Responsible-AI gate.</p></div></div>
+    {% for q in paper.questions %}
+    <fieldset class="cap-item">
+      <legend><span class="badge {{ 'danger' if q.comp_id == 'C3' else 'blue' }}">{{ q.comp_id }}{{ ' · gate' if q.comp_id == 'C3' else '' }}</span>
+        <span class="badge">{{ {'mcq': 'Knowledge', 'sjt': 'Situational judgement', 'policy': 'Policy'}[q.item_type] }}</span> {{ loop.index }}. {{ q.stem }}</legend>
+      {% for opt in q.options %}{% set key = 'ABCD'[loop.index0] %}
+      <label class="inline-check"><input type="radio" name="q_{{ q.question_id }}" value="{{ key }}"> <b>{{ key }}.</b> {{ opt }}</label>
+      {% endfor %}
+    </fieldset>
+    {% else %}<div class="lc-empty">No approved items for this band yet; the assessor scores those skills.</div>{% endfor %}
+  </section>
+
+  {% if paper.pack_rows %}
+  <section class="lc-section lc-card"><div class="lc-card-head"><div><h2>Part B · seeded-error data pack</h2>
+    <p>A retailer extract for week <b>2026-W47</b>, sold in single units (EA). Some rows contain planted errors. For each row you think is wrong, choose what is wrong with it; leave correct rows as OK. Wrong flags count against you once you pass three.</p></div></div>
+    <div class="table-wrap"><table class="seeded-pack"><thead><tr><th>#</th>{% for col in paper.pack_columns %}<th>{{ col }}</th>{% endfor %}<th>Flag</th></tr></thead><tbody>
+    {% for r in paper.pack_rows %}<tr><td>{{ r.row }}</td>{% for col in paper.pack_columns %}<td>{{ r[col] }}</td>{% endfor %}
+      <td><select name="flag_{{ r.row }}" aria-label="Flag row {{ r.row }}"><option value="">OK</option>{% for col, label in paper.flag_choices %}<option value="{{ col }}">{{ label }}</option>{% endfor %}</select></td></tr>{% endfor %}
+    </tbody></table></div>
+  </section>
+  {% endif %}
+
+  <label class="proctor-pledge"><input type="checkbox" name="pledge" required> I completed this test myself, without AI tools, other people or other sources.</label>
+  <button class="button primary" type="submit" onclick="return confirm('Submit Tier 1? You can submit only once.')">Submit Tier 1</button>
+</form>
+{% endblock %}
+{% block page_scripts %}
+<script>
+(function () {
+  var away = 0, paste = 0, awayEl = document.getElementById('t1-away');
+  function bump() { away += 1; awayEl.textContent = away; document.getElementById('t1-away-field').value = away; }
+  document.addEventListener('visibilitychange', function () { if (document.hidden) bump(); });
+  window.addEventListener('blur', function () { if (!document.hidden) bump(); });
+  ['copy', 'paste', 'cut', 'contextmenu', 'drop'].forEach(function (evt) {
+    document.getElementById('tier1-form').addEventListener(evt, function (e) {
+      e.preventDefault(); paste += 1; document.getElementById('t1-paste-field').value = paste;
+    });
+  });
+})();
+</script>
+{% endblock %}

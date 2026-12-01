@@ -1370,6 +1370,18 @@ def backend_skill_advice(payload: dict):
     return backend_api.skill_advice(payload)
 
 
+def backend_cap_interview_turn(payload: dict):
+    return backend_api.cap_interview_turn(payload)
+
+
+def backend_cap_interview_draft(payload: dict):
+    return backend_api.cap_interview_draft(payload)
+
+
+def backend_cap_items(payload: dict):
+    return backend_api.cap_items(payload)
+
+
 def backend_resume_skills(file_bytes: bytes, filename: str, skills: list[str]):
     return backend_api.resume_skills(file_bytes, filename, skills)
 

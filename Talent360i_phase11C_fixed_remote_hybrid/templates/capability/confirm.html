@@ -1,0 +1,45 @@
+{% extends 'base.html' %}{% set c = view.cycle %}
+{% block title %}Confirm · {{ c.person_name }}{% endblock %}{% block breadcrumb %}Capability / Confirm scores{% endblock %}
+{% block content %}
+<a class="text-link" href="/cap/cycles/{{ c.cap_cycle_id }}">← Scorecard</a>
+<div class="page-heading" style="margin-top:8px"><div><p class="eyebrow">{{ c.cap_cycle_id }} · ASSESSOR · TARGET {{ c.target_band }}</p>
+  <h1>Confirm scores · {{ c.person_name }}</h1>
+  <p>For each skill: 3 = the band's expected level (middle anchor), 1 = the level below, 5 = the level above. You confirm or change every DEEP and AI INTERVIEW score; changing an AI draft needs a reason. AUTOMATED skills keep their Tier 1 score unless you override it.</p></div></div>
+{% if notice %}<div class="flash ok" role="status">{{ notice }}</div>{% endif %}
+{% if error %}<div class="flash err" role="alert">{{ error }}</div>{% endif %}
+<div class="verdict-banner {{ 'ready' if view.readiness.ready else ('blocked' if view.readiness.blocking or view.readiness.gate_passed is false else 'pending') }}"><strong>{{ verdict }}</strong>
+  <small>C3 gate: {% if view.gate %}{{ 'passed' if view.gate.passed else 'failed' }} (policy {{ view.gate.policy_pct }}%, SJT {{ view.gate.sjt_pct }}%){% else %}not decided{% endif %}
+  {% if view.attempt %} · Seeded pack: caught {{ view.attempt.caught }}, missed {{ view.attempt.missed }}, {{ view.attempt.false_flags }} false flag(s) → {{ view.attempt.score }}{% endif %}</small></div>
+
+<form method="post" action="/cap/cycles/{{ c.cap_cycle_id }}/confirm" class="form-stack">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {% for comp in view.comps %}
+  <section class="lc-section lc-card cap-confirm">
+    <div class="lc-card-head"><div><h2>{{ comp.comp_id }} {{ comp.name }} <span class="depth-chip depth-{{ comp.depth|lower }}">{{ comp.depth|replace('_', ' ') }}</span>{% if comp.double %} <span class="badge purple" title="Selected for an independent second score">2nd scorer</span>{% endif %}</h2>
+      <p>Expected L{{ comp.expected_level }} · {{ comp.question }}</p></div></div>
+    <div class="anchor-grid">{% for lv, a in comp.anchors %}<div class="anchor {{ 'mid' if lv == comp.expected_level else '' }}"><b>Score {{ 1 if lv < comp.expected_level else (3 if lv == comp.expected_level else 5) }} · L{{ lv }}</b>
+      {% if a %}<p><i>Hard:</i> {{ a.hard }}</p><p><i>Soft:</i> {{ a.soft }}</p>{% endif %}</div>{% endfor %}</div>
+    {% if comp.interview and comp.interview.transcript %}
+    <details><summary>Interview transcript ({{ comp.interview.status }}{{ ', rules: no AI draft' if comp.interview.generated_by == 'rules' else '' }})</summary>
+      {% for t in comp.interview.transcript %}<p><b>{{ 'Q' if t.role == 'agent' else 'A' }}:</b> {{ t.text }}</p>{% endfor %}</details>
+    {% elif comp.depth != 'AUTOMATED' %}<p class="lc-meta">No interview transcript{{ ' (the AI interviewer was unavailable)' if comp.interview and comp.interview.status == 'failed' else '' }}. Score from other evidence (work records, observation).</p>{% endif %}
+    <div class="table-wrap"><table><thead><tr><th>Skill</th><th>Tier 1</th><th>AI draft</th><th>Your score</th><th>Reason (needed when you change the draft)</th></tr></thead><tbody>
+    {% for s in comp.skills %}{% set key = comp.comp_id ~ '_' ~ s.skill_code %}
+      <tr><td><b>{{ s.skill_code }}</b> <small>{{ s.name }}</small></td>
+        <td>{{ s.auto.score if s.auto else '—' }}</td>
+        <td>{% if s.draft %}<b>{{ s.draft.score }}</b>{% for ref in s.draft.evidence_refs if ref.kind == 'quote' %}<br><small>“{{ ref.text }}”</small>{% endfor %}{% if s.draft.rationale %}<br><small>{{ s.draft.rationale }}</small>{% endif %}{% else %}—{% endif %}</td>
+        <td><select name="score_{{ key }}" {{ 'required' if comp.depth != 'AUTOMATED' and not s.assessor else '' }}><option value="">{{ '—' if not s.assessor else 'keep ' ~ s.assessor.score }}</option>
+          {% for n in range(1, 6) %}<option value="{{ n }}" {{ 'selected' if (s.assessor and s.assessor.score == n) or (not s.assessor and s.draft and s.draft.score == n) else '' }}>{{ n }}</option>{% endfor %}</select></td>
+        <td><input name="reason_{{ key }}" maxlength="400" value="{{ s.assessor.rationale if s.assessor and s.assessor.rationale else '' }}"></td></tr>
+    {% endfor %}</tbody></table></div>
+  </section>
+  {% endfor %}
+  <button class="button primary" type="submit">Save scores</button>
+</form>
+
+<form method="post" action="/cap/cycles/{{ c.cap_cycle_id }}/decide" class="lc-section">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <button class="button primary" type="submit" {{ 'disabled' if not view.readiness.complete else '' }} onclick="return confirm('Decide this cycle? The verdict is frozen.')">Decide the cycle</button>
+  {% if not view.readiness.complete %}<small>Decide becomes available once every skill has a final score and the C3 gate is decided.</small>{% endif %}
+</form>
+{% endblock %}

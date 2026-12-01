@@ -49,6 +49,29 @@ The winning assessment loop now feeds a full performance and lifecycle system, b
 | **Internal jobs (SmartRecruiters)** | Open internal postings from the SmartRecruiters Posting API (demo feed until `SMARTRECRUITERS_COMPANY_ID` is set), auto-mapped to job profiles by title or mapped by HR; an unmapped posting can be onboarded as a job profile from its JD. Employees see their fit, add it as an aspiration and apply | HR maps postings |
 | **Talent pool** | Hiring managers, leaders and HR see who aspires to or applied for a role, ranked by readiness, **their own team first, then the rest of the organisation**; optionally "potential fits" from recorded skills (no performance data unless already in scope). Talent cards are audited; shortlist or decline with a note | The hiring manager |
 
+## What's new in v4: GDO AI-era capability framework, JD to skills, combined roles
+
+Built from *Capability Architecture in the AI Era* (7 Oct 2026) and the design *Talent 360i: Capability Framework,
+JD-to-Skills and Combined Roles* (30 Nov 2026).
+
+| | What it does | Who decides |
+|---|---|---|
+| **Capability framework (data, not code)** | 12 competencies × (2 hard + 1 soft skill), anchors L0–L7, 9 bands (B2–P7, M5–M7), the heatmap of expected levels with DEEP / AI INTERVIEW / AUTOMATED / GATE depth, readiness gates. Loaded from `data/capability/gdo_capability_2026_10.json` by `scripts/seed_capability.py` (validated; a recalibration loads a new framework id) | – |
+| **Capability cycles** | Set a person's band → Tier 1 (knowledge + SJT items, the **C3 Responsible-AI gate**, a seeded-error data pack; scored arithmetically) → Tier 2 (**Agent 4** structured interview per DEEP / AI INTERVIEW competency, 1-3-5 drafts with verbatim quotes) → assessor confirms → decide. **Ready** = every DEEP skill 3+, no other skill at 1, gate passed; computed by rules, frozen at decision | The assessor (never the person assessed); ~15% double-scored |
+| **Scorecard, heatmap, metrics** | Slide-24 scorecard with the verdict and readiness-gate evidence; team heatmap (observed vs expected level); gate pass rate, ready rate by band, assessor agreement | – |
+| **JD upload to skills** | Upload a JD (PDF / DOCX / TXT) + the basic skills you know; **Agent 8** drafts the role's skills from the catalogue, each backed by a JD quote; review every skill; a **second person approves** and it goes live through the normal job-profile calls | Leader / HR review; another leader / HR approves |
+| **Combined roles** | One account, a primary role plus granted roles (admin grants with a reason and optional expiry); an *Acting as* switcher; links open in the right hat, forms never switch silently; every grant and switch audited | Admin |
+| **Separation of duties** | `TALENT360_SOD=strict` (default) blocks self-approval; `pilot` allows it but flags it. Self-scoring is blocked in both | – |
+
+## Windows pilot package (one laptop, 2-week pilot)
+
+`deploy\windows\build_windows.ps1` builds `dist\Talent360i-Setup.exe`: portable Python 3.12, every dependency, the
+database, the embedding model and the app in one file. On the laptop: double-click the setup (no admin rights), then the
+**Talent 360i** desktop icon; the browser opens by itself and a tray icon stops it. AI steps use the NIQ CIS gateway only
+(NIQ network / VPN); without it they fall back to rules or hand scoring. The pilot copy **locks 21 days after its first
+launch** until the unlock password is entered (each entry renews it for another 21 days); setting the PC clock back
+doesn't extend it.
+
 Measured on one laptop with SQLite: **20,000 employees recalculated in 9 s**; leader directory 25 ms, 360 profile
 49 ms, manager dashboard 43 ms (HTTP p50). At 40,000: 21 s, 45 ms, 65 ms, 64 ms.
 
@@ -221,7 +244,7 @@ files are git-ignored; see the `.env.example` next to each one.
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest tests -q                                      # 185 tests, no network / LLM needed
+python -m pytest tests -q                                      # 272 tests, no network / LLM needed
 bandit -r agents app Talent360i_phase11C_fixed_remote_hybrid scripts start.py -x tests -ll
 pip-audit -r requirements.txt                                  # see SECURITY.md for the chromadb note
 ```

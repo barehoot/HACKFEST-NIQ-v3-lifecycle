@@ -204,6 +204,19 @@ class BackendAPI:
         """Agent 8: skills a job profile should require (mode=role) or new catalogue skills (mode=catalogue)."""
         return self.request("POST", self._endpoint("skill_advice", "/api/skill-advice"), body=payload)
 
+    def cap_interview_turn(self, payload: dict):
+        """Agent 4 interview mode: the next question (or done) for one capability competency."""
+        return self.request("POST", self._endpoint("cap_interview_turn", "/api/cap-interview/turn"), body=payload)
+
+    def cap_interview_draft(self, payload: dict):
+        """Agent 4: 1-3-5 draft scores with verbatim quotes, for the assessor to confirm."""
+        return self.request("POST", self._endpoint("cap_interview_draft", "/api/cap-interview/draft"), body=payload,
+                            timeout=max(self.timeout, 90))
+
+    def cap_items(self, payload: dict):
+        """Agent 2: capability Tier 1 items (knowledge / SJT / C3 policy), pending SME review."""
+        return self.request("POST", self._endpoint("cap_items", "/api/cap-items"), body=payload, timeout=max(self.timeout, 120))
+
     def generate_for_role(self, role_id: str, max_items: int, level: int | None = None, skills: list[str] | None = None):
         body = {"role_id": role_id, "max_items": int(max_items)}
         if level:

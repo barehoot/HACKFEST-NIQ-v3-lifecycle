@@ -589,11 +589,10 @@ def users_by_ids(user_ids) -> list[dict]:
 
 
 def user_ids_with_role(role: str) -> list[str]:
-    c = conn()
-    try:
-        return [r[0] for r in c.execute("SELECT user_id FROM users WHERE role = ? ORDER BY user_id", (role,)).fetchall()]
-    finally:
-        c.close()
+    """Everyone who holds the role: primary holders plus live grantees (combined roles)."""
+    from services import role_grants  # lazy: role_grants -> db only, but keep the import graph flat
+
+    return role_grants.user_ids_holding(role)
 
 
 def user_by_email(email: str) -> dict | None:
@@ -1513,15 +1512,13 @@ def probation_counts(user_ids, today: str, soon: str) -> dict:
     params = (_ids_param(user_ids),) if user_ids is not None else ()
     c = conn()
     try:
-        row = c.execute(  # nosec B608 -- fixed fragment, bound values
-            f"""
-            SELECT SUM(p.status IN ('active', 'pending_leader')), SUM(p.status = 'pending_leader'),
-                   SUM(p.status = 'active' AND p.end_date <= ?),
-                   (SELECT COUNT(*) FROM probation_checkpoints k JOIN probation_records r ON r.probation_id = k.probation_id
-                    WHERE r.status = 'active' AND k.completed_at IS NULL AND k.due_date < ?
-                    {scoped.replace('p.', 'r.')})
-            FROM probation_records p WHERE 1 = 1 {scoped}
-            """, (soon, today, *params, *params)).fetchone()
+        head = ("SELECT SUM(p.status IN ('active', 'pending_leader')), SUM(p.status = 'pending_leader'), "
+                "SUM(p.status = 'active' AND p.end_date <= ?), "
+                "(SELECT COUNT(*) FROM probation_checkpoints k JOIN probation_records r ON r.probation_id = k.probation_id "
+                "WHERE r.status = 'active' AND k.completed_at IS NULL AND k.due_date < ? ")
+        # scoped is one of two fixed fragments chosen above; every value is a bound parameter.
+        query = head + scoped.replace("p.", "r.") + ") FROM probation_records p WHERE 1 = 1 " + scoped  # nosec B608
+        row = c.execute(query, (soon, today, *params, *params)).fetchone()
         return {"open": row[0] or 0, "pending_leader": row[1] or 0, "decision_due": row[2] or 0, "overdue_checkins": row[3] or 0}
     finally:
         c.close()

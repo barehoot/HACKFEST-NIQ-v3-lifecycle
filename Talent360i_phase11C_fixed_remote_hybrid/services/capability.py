@@ -1,0 +1,937 @@
+"""The GDO AI-era capability framework in the portal: band readiness, capability cycles, Tier 1,
+the Tier 2 structured interview, assessor confirmation, double-scoring and the team views.
+
+A person is READY for a band only when (deck slide 34):
+  every DEEP skill scores 3 or more, no AI INTERVIEW or AUTOMATED skill scores 1, and the C3 gate is passed.
+
+band_readiness() computes that verdict from stored scores with NO model call. Agents only produce
+inputs (Tier 1 results, Tier 2 drafts); a person confirms every DEEP and AI INTERVIEW score. When a
+cycle is decided its Readiness is frozen into cap_cycle.verdict_json, so a later recalibration
+(a new framework) never changes a past decision.
+
+Cycle state machine (design 4.8):
+  tier1 -> tier2       Tier 1 submitted and the C3 gate decided (pass or fail; a fail doesn't stop the cycle)
+  tier2 -> confirming  every AI_INTERVIEW and DEEP interview closed, drafted or failed
+  confirming -> decided  decide_cycle() by the assessor, only when complete
+  any open -> cancelled  with a reason of 10+ characters
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import random
+from dataclasses import asdict, dataclass, field
+from datetime import date, timedelta
+from typing import Literal
+
+from domain import governance
+from domain.governance import sanitise_text
+from services import agent_modules, api_client, db, engagement, lifecycle_store, role_grants
+from services import capability_store as store
+from services.backend_api import BackendAPIError
+from services.capability_store import CapabilityError
+
+Depth = Literal["DEEP", "AI_INTERVIEW", "AUTOMATED", "GATE"]
+SKILL_CODES = ("H1", "H2", "S1")
+STARTERS = ("manager", "leader", "hr", "admin")
+ASSESSOR_ROLES = ("manager", "leader", "hr")
+MAX_PROBES = 3
+NON_DEEP_REASON = "no AI INTERVIEW or AUTOMATED skill may score 1"
+
+
+@dataclass(frozen=True)
+class SkillResult:
+    comp_id: str
+    skill_code: str
+    kind: Literal["hard", "soft"]
+    depth: Depth
+    expected_level: int
+    score: int | None
+    source: str | None
+    passed: bool
+    reason: str
+    name: str = ""
+
+
+@dataclass(frozen=True)
+class Readiness:
+    cap_cycle_id: str
+    band_id: str
+    framework_id: str
+    complete: bool
+    ready: bool
+    gate_passed: bool | None
+    blocking: tuple = ()
+    missing: tuple = ()
+    next_band_evidence: tuple = ()
+    gates: tuple = ()
+    skills: tuple = field(default_factory=tuple)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+# ---------------------------------------------------------------------------
+# Pure rules
+# ---------------------------------------------------------------------------
+
+def observed_level(score: int, expected_level: int) -> int:
+    """1-2 -> one level below expected; 3-4 -> at expected; 5 -> one above. Clamped to 0..7."""
+    offset = -1 if score <= 2 else (1 if score >= 5 else 0)
+    return max(0, min(7, expected_level + offset))
+
+
+def final_score(rows: list[dict], depth: str) -> tuple[int | None, str | None]:
+    """Score precedence (design 4.2): the newest live row from the first allowed source.
+    DEEP / AI_INTERVIEW: assessor only. AUTOMATED: assessor (override), else auto. ai_draft and
+    second_scorer are never final."""
+    order = ("assessor",) if depth in ("DEEP", "AI_INTERVIEW") else ("assessor", "auto")
+    for source in order:
+        candidates = [r for r in rows if r["source"] == source and not r.get("superseded_by")]
+        if candidates:
+            newest = max(candidates, key=lambda r: (r["created_at"], r.get("score_id", "")))
+            return int(newest["score"]), source
+    return None, None
+
+
+def judge(depth: str, score: int | None) -> tuple[bool, str]:
+    if score is None:
+        return False, "not yet scored"
+    if depth == "DEEP":
+        return score >= 3, "" if score >= 3 else f"DEEP needs 3+, scored {score}"
+    return score != 1, "" if score != 1 else NON_DEEP_REASON
+
+
+def pct_to_score(pct: float, cut: dict) -> int:
+    score = 1
+    for threshold, mapped in cut.get("pct_to_score") or [[0, 1], [40, 2], [60, 3], [75, 4], [90, 5]]:
+        if pct + 1e-9 >= threshold:
+            score = mapped
+    return int(score)
+
+
+def double_score_selected(cycle_id: str, comp_id: str, pct: int) -> bool:
+    """Deterministic, auditable selection of a competency for a second scorer."""
+    return int(hashlib.sha256((cycle_id + comp_id).encode()).hexdigest()[:8], 16) % 100 < pct
+
+
+def agreement(pairs) -> dict:
+    """pairs: (first score, second score or None). Agreement = |first - second| <= 1 over the
+    second-scored ones; selected-but-not-double-scored items are counted separately, never as agreement."""
+    scored = [(a, b) for a, b in pairs if b is not None]
+    within = sum(1 for a, b in scored if abs(a - b) <= 1)
+    exact = sum(1 for a, b in scored if a == b)
+    return {"n": len(scored), "pct": round(100 * within / len(scored)) if scored else None,
+            "exact_pct": round(100 * exact / len(scored)) if scored else None,
+            "not_double_scored": sum(1 for _, b in pairs if b is None)}
+
+
+# ---------------------------------------------------------------------------
+# Readiness
+# ---------------------------------------------------------------------------
+
+def _comp_order(framework_id: str) -> dict[str, int]:
+    return {c["comp_id"]: c["sort_order"] for c in store.competencies(framework_id)}
+
+
+def band_readiness(cap_cycle_id: str) -> Readiness:
+    cycle = store.get_cycle(cap_cycle_id)
+    if not cycle:
+        raise CapabilityError("CAP_UNKNOWN", "Unknown capability cycle.", 404)
+    fw = store.require_framework(cycle["framework_id"])
+    comps = store.competencies(fw["framework_id"])
+    expect = store.expectations(fw["framework_id"], cycle["target_band"])
+    rows = store.scores(cap_cycle_id)
+    by_skill: dict[tuple[str, str], list[dict]] = {}
+    for r in rows:
+        by_skill.setdefault((r["comp_id"], r["skill_code"]), []).append(r)
+    order = {c["comp_id"]: c["sort_order"] for c in comps}
+    results = []
+    for comp in comps:
+        exp = expect.get(comp["comp_id"])
+        if not exp or exp["depth"] == "GATE":
+            continue
+        for skill in comp["skills"]:
+            score, source = final_score(by_skill.get((comp["comp_id"], skill["skill_code"]), []), exp["depth"])
+            passed, reason = judge(exp["depth"], score)
+            results.append(SkillResult(comp["comp_id"], skill["skill_code"], skill["kind"], exp["depth"], exp["expected_level"],
+                                       score, source, passed, reason, skill["name"]))
+    gate = store.get_gate(cap_cycle_id)
+    gate_passed = None if gate is None else bool(gate["passed"])
+    missing = tuple((s.comp_id, s.skill_code) for s in results if s.score is None)
+    blocking = tuple(sorted((s for s in results if s.score is not None and not s.passed),
+                            key=lambda s: (s.depth != "DEEP", order.get(s.comp_id, 99), s.skill_code)))
+    complete = not missing and gate_passed is not None
+    evidence = store.evidence_comp_counts(cycle["user_id"]) if cycle["current_band"] != cycle["target_band"] else {}
+    gates = tuple({"statement": g["statement"], "comp_ids": g["comp_ids"], "lateral": bool(g["lateral"]),
+                   "evidence": sum(evidence.get(c, 0) for c in g["comp_ids"])}
+                  for g in store.readiness_gates(fw["framework_id"], cycle["current_band"], cycle["target_band"]))
+    return Readiness(
+        cap_cycle_id=cap_cycle_id, band_id=cycle["target_band"], framework_id=fw["framework_id"], complete=complete,
+        ready=complete and not blocking and gate_passed is True, gate_passed=gate_passed, blocking=blocking, missing=missing,
+        next_band_evidence=tuple((s.comp_id, s.skill_code) for s in results if s.depth == "DEEP" and s.score == 5),
+        gates=gates, skills=tuple(results))
+
+
+def verdict_text(r: Readiness | dict) -> str:
+    data = r.to_dict() if isinstance(r, Readiness) else r
+    band = data["band_id"]
+    if data["ready"]:
+        return f"Ready for {band}"
+    if data["gate_passed"] is False:
+        return f"Not yet: the C3 Responsible AI gate was not passed (it can't be offset)"
+    blocking = data["blocking"]
+    if blocking:
+        first = blocking[0]
+        first = first if isinstance(first, dict) else asdict(first)
+        kind = "hard" if first["kind"] == "hard" else "soft"
+        rule = "DEEP needs 3" if first["depth"] == "DEEP" else "may not score 1"
+        more = f" (+{len(blocking) - 1} more)" if len(blocking) > 1 else ""
+        return f"Not yet: {first['comp_id']} {kind} = {first['score']} ({rule}){more}"
+    if data["missing"]:
+        return f"In progress: {len(data['missing'])} skill score(s) still to confirm"
+    return "In progress: the C3 gate is not decided yet"
+
+
+# ---------------------------------------------------------------------------
+# Access
+# ---------------------------------------------------------------------------
+
+def _holds(user: dict, *roles) -> bool:
+    return bool(set(user.get("roles") or [user["role"]]) & set(roles))
+
+
+def can_view(cycle: dict, user: dict) -> bool:
+    if user["id"] in (cycle["user_id"], cycle.get("assessor_id")) or user["role"] in ("admin", "hr", "leader"):
+        return True
+    return user["role"] == "manager" and cycle.get("manager_id") == user["id"]
+
+
+def can_manage(cycle_or_user: dict, user: dict) -> bool:
+    """Start / cancel / set band for this person: their line manager, a leader, HR or an admin."""
+    if user["role"] in ("leader", "hr", "admin"):
+        return True
+    return user["role"] == "manager" and cycle_or_user.get("manager_id") == user["id"]
+
+
+def people_in_scope(user: dict) -> list[dict]:
+    users = db.list_users()
+    if user["role"] in ("leader", "hr", "admin"):
+        return [u for u in users if u["role"] != "admin"]
+    if user["role"] == "manager":
+        return [u for u in users if u.get("manager_id") == user["id"]]
+    return []
+
+
+def assessor_options(subject_id: str | None = None) -> list[dict]:
+    ids = set()
+    for role in ASSESSOR_ROLES:
+        ids |= set(lifecycle_store.user_ids_with_role(role))
+    return [u for u in db.list_users() if u["user_id"] in ids and u["user_id"] != subject_id]
+
+
+# ---------------------------------------------------------------------------
+# Bands and cycle start
+# ---------------------------------------------------------------------------
+
+def set_band(target_id: str, band_id: str, user: dict) -> None:
+    fw = store.require_framework()
+    target = db.get_user(target_id)
+    if not target:
+        raise CapabilityError("CAP_UNKNOWN", "Unknown person.", 404)
+    if not can_manage(target, user):
+        raise PermissionError("Access restricted")
+    if not store.band(fw["framework_id"], band_id):
+        raise CapabilityError("CAP_BAND", "Choose a band: B2, P3-P7 or M5-M7.")
+    store.set_band(target_id, band_id, user["id"])
+    governance.record_audit(user["id"], user["role"], "band_set", f"/people/{target_id}/band", details={"band": band_id})
+
+
+def reachable(framework_id: str, current: str, target: str) -> str | None:
+    """The purpose when target is a valid next step from current, else None."""
+    if current == target:
+        return "baseline"
+    a, b = store.band(framework_id, current), store.band(framework_id, target)
+    if not a or not b:
+        return None
+    if a["track"] == b["track"] and b["rank"] == a["rank"] + 1:
+        return "promotion"
+    gate = store.readiness_gates(framework_id, current, target)
+    if gate:
+        return "lateral" if gate[0]["lateral"] or a["rank"] >= b["rank"] else "promotion"
+    return None
+
+
+def _seed_for(cycle_id: str) -> int:
+    return int(hashlib.sha256(cycle_id.encode()).hexdigest()[:8], 16)
+
+
+def _seeded_covers(band_id: str, framework_id: str) -> set[tuple[str, str]]:
+    b = store.band(framework_id, band_id) or {}
+    covers = {("C1", "H1")}
+    if b.get("track") == "M" or b.get("rank", 0) >= 3:  # P4+ (and the M track)
+        covers.add(("C8", "H1"))
+    return covers
+
+
+def build_paper(cycle_id: str, framework_id: str, band_id: str) -> dict:
+    """Tier 1 paper for the target band: knowledge / SJT items per (competency, skill), the C3
+    policy + SJT set, and one seeded-error pack. Only SME-approved items are used."""
+    expect = store.expectations(framework_id, band_id)
+    items = store.cap_items(status="approved")
+    rng = random.Random(cycle_id)
+    by_skill: dict[tuple[str, str], list[dict]] = {}
+    for item in items:
+        by_skill.setdefault((item["comp_id"], item["skill_code"]), []).append(item)
+    chosen, needs = [], []
+    seeded = _seeded_covers(band_id, framework_id)
+    for comp_id, exp in sorted(expect.items(), key=lambda kv: int(kv[0][1:])):
+        if exp["depth"] == "GATE":
+            continue
+        for code in SKILL_CODES:
+            pool = [i for i in by_skill.get((comp_id, code), []) if i["item_type"] in ("mcq", "sjt")]
+            pool.sort(key=lambda i: i["question_id"])
+            rng.shuffle(pool)
+            chosen += [i["question_id"] for i in pool[:3]]
+            if not pool and (comp_id, code) not in seeded and exp["depth"] == "AUTOMATED":
+                needs.append([comp_id, code])
+    policy = sorted((i for i in items if i["comp_id"] == "C3" and i["item_type"] == "policy"), key=lambda i: i["question_id"])
+    c3_sjt = sorted((i for i in items if i["comp_id"] == "C3" and i["item_type"] == "sjt"), key=lambda i: i["question_id"])
+    if not policy or not c3_sjt:
+        raise CapabilityError("CAP_NO_ITEMS", "The C3 Responsible-AI gate needs SME-approved policy and SJT items before a "
+                                              "cycle can start. Ask an SME to approve some in Capability Items.")
+    rng.shuffle(policy)
+    rng.shuffle(c3_sjt)
+    chosen += [i["question_id"] for i in policy[:8]] + [i["question_id"] for i in c3_sjt[:4]]
+    seeded_mod = agent_modules.seeded_error()
+    rows, key = seeded_mod.build_pack(band_id, _seed_for(cycle_id))
+    pack_id = store.save_pack(band_id=band_id, seed=_seed_for(cycle_id), rows=rows, key=key)
+    return {"items": chosen, "pack_id": pack_id, "needs_items": needs, "seeded_covers": sorted(map(list, seeded))}
+
+
+def start_cycle(*, user_id: str, target_band: str | None, assessor_id: str | None, user: dict) -> str:
+    if user["role"] not in STARTERS:
+        raise PermissionError("Access restricted")
+    fw = store.require_framework()
+    person = db.get_user(user_id)
+    if not person:
+        raise CapabilityError("CAP_UNKNOWN", "Unknown person.", 404)
+    if not can_manage(person, user):
+        raise PermissionError("Access restricted")
+    current = store.get_band(user_id)
+    if not current:
+        raise CapabilityError("CAP_NO_BAND", "Set this person's band first.")
+    target = target_band or current
+    purpose = reachable(fw["framework_id"], current, target)
+    if not purpose:
+        raise CapabilityError("CAP_TARGET", f"{target} isn't the next step from {current}.")
+    if not assessor_id:
+        raise CapabilityError("CAP_ASSESSOR", "Choose who will confirm the Tier 2 scores (the assessor).")
+    if assessor_id not in {u["user_id"] for u in assessor_options()}:
+        raise CapabilityError("CAP_ASSESSOR", "The assessor must be a manager, leader or HR partner.")
+    if assessor_id == user_id:
+        # Scoring yourself is blocked in every SoD mode: a self-scored verdict has no value.
+        raise role_grants.SoDError("You can't assess yourself. Choose another assessor.")
+    open_cycles = store.list_cycles(user_ids=[user_id], statuses=("tier1", "tier2", "confirming"))
+    if open_cycles:
+        raise CapabilityError("CAP_OPEN_CYCLE", f"{person['full_name']} already has an open cycle ({open_cycles[0]['cap_cycle_id']}).")
+    cycle_id = store.insert_cycle(user_id=user_id, framework_id=fw["framework_id"], current_band=current, target_band=target,
+                                  purpose=purpose, assessor_id=assessor_id, created_by=user["id"])
+    try:
+        paper = build_paper(cycle_id, fw["framework_id"], target)
+    except CapabilityError:
+        store.update_cycle(cycle_id, status="cancelled", cancel_reason="No C3 gate items were available at start.")
+        raise
+    store.update_cycle(cycle_id, tier1_json=json.dumps({"paper": paper}))
+    governance.record_audit(user["id"], user["role"], "cap_cycle_started", f"/cap/cycles/{cycle_id}",
+                            details={"subject": user_id, "target": target, "purpose": purpose, "assessor": assessor_id})
+    engagement.notify([user_id], "capability", f"Capability assessment for {target}",
+                      "Your capability assessment is ready: start with the Tier 1 test.", f"/cap/cycles/{cycle_id}")
+    engagement.notify([assessor_id], "capability", f"You assess {person['full_name']} for {target}",
+                      "You'll confirm their Tier 2 scores once the interview is done.", f"/cap/cycles/{cycle_id}")
+    return cycle_id
+
+
+def cancel_cycle(cycle_id: str, reason: str, user: dict) -> None:
+    cycle = _cycle(cycle_id)
+    if not can_manage(cycle, user) and user["id"] != cycle["created_by"]:
+        raise PermissionError("Access restricted")
+    reason = sanitise_text(reason, 400)
+    if len(reason) < 10:
+        raise CapabilityError("CAP_REASON", "Give a reason (10+ characters).")
+    if not store.update_cycle(cycle_id, expect_status=("tier1", "tier2", "confirming"), status="cancelled", cancel_reason=reason):
+        raise CapabilityError("CAP_STATUS", "This cycle is already closed.", 409)
+    governance.record_audit(user["id"], user["role"], "cap_cycle_cancelled", f"/cap/cycles/{cycle_id}", details={"reason": reason})
+
+
+def _cycle(cycle_id: str) -> dict:
+    cycle = store.get_cycle(sanitise_text(cycle_id, 40))
+    if not cycle:
+        raise CapabilityError("CAP_UNKNOWN", "Unknown capability cycle.", 404)
+    return cycle
+
+
+def _paper(cycle: dict) -> dict:
+    return (json.loads(cycle.get("tier1_json") or "{}") or {}).get("paper") or {}
+
+
+# ---------------------------------------------------------------------------
+# Tier 1
+# ---------------------------------------------------------------------------
+
+def tier1_paper(cycle_id: str, user: dict) -> dict:
+    cycle = _cycle(cycle_id)
+    if user["id"] != cycle["user_id"]:
+        raise PermissionError("Access restricted")
+    if cycle["status"] != "tier1":
+        raise CapabilityError("CAP_TIER1_TWICE", "Your answers were already submitted.", 409)
+    paper = _paper(cycle)
+    items = {i["question_id"]: i for i in store.cap_items(status=None)}
+    questions = []
+    for qid in paper.get("items", []):
+        item = items.get(qid)
+        if not item:
+            continue
+        # Never the key: only the stem and the options leave the server.
+        questions.append({"question_id": qid, "item_type": item["item_type"], "comp_id": item["comp_id"],
+                          "stem": item["question_text"],
+                          "options": [item["option_a"], item["option_b"], item["option_c"], item["option_d"]]})
+    pack = store.get_pack(paper["pack_id"]) if paper.get("pack_id") else None
+    seeded_mod = agent_modules.seeded_error()
+    return {"cycle": cycle, "questions": questions, "pack_rows": pack["rows"] if pack else [],
+            "pack_columns": seeded_mod.COLUMNS, "flag_choices": seeded_mod.FLAG_CHOICES}
+
+
+def _item_credit(item: dict, answer: str | None) -> float:
+    answer = (answer or "").strip().upper()[:1]
+    if item["item_type"] == "sjt":
+        meta = item.get("item") or {}
+        best = (meta.get("best_key") or item.get("correct_option") or "").upper()
+        worst = (meta.get("worst_key") or "").upper()
+        if not answer:
+            return 0.0
+        return 1.0 if answer == best else (0.0 if answer == worst else 0.5)
+    return 1.0 if answer and answer == (item.get("correct_option") or "").upper() else 0.0
+
+
+def submit_tier1(cycle_id: str, answers: dict[str, str], flags: list[dict], user: dict, integrity: dict | None = None) -> dict:
+    cycle = _cycle(cycle_id)
+    if user["id"] != cycle["user_id"]:
+        raise PermissionError("Access restricted")
+    if cycle["status"] != "tier1" or store.get_attempt(cycle_id):
+        raise CapabilityError("CAP_TIER1_TWICE", "Your answers were already submitted.", 409)
+    fw = store.require_framework(cycle["framework_id"])
+    cut = fw["cut_scores"]
+    paper = _paper(cycle)
+    items = {i["question_id"]: i for i in store.cap_items(status=None)}
+    groups: dict[tuple[str, str], list[float]] = {}
+    policy, c3_sjt = [], []
+    for qid in paper.get("items", []):
+        item = items.get(qid)
+        if not item:
+            continue
+        credit = _item_credit(item, answers.get(qid))
+        if item["comp_id"] == "C3":
+            (policy if item["item_type"] == "policy" else c3_sjt).append(credit)
+        else:
+            groups.setdefault((item["comp_id"], item["skill_code"]), []).append(credit)
+    seeded_mod = agent_modules.seeded_error()
+    pack = store.get_pack(paper["pack_id"]) if paper.get("pack_id") else None
+    attempt = None
+    if pack:
+        attempt = seeded_mod.score_attempt(pack["key"], flags, cut.get("seeded") or {})
+        store.save_attempt(pack_id=pack["pack_id"], cycle_id=cycle_id, flags=flags, result=attempt)
+    summary = {}
+    expect = store.expectations(fw["framework_id"], cycle["target_band"])
+    for (comp_id, code), credits in groups.items():
+        if comp_id not in expect:
+            continue
+        pct = 100 * sum(credits) / len(credits)
+        score = pct_to_score(pct, cut)
+        store.add_score(cycle_id, comp_id, code, score, "auto", scored_by="tier1",
+                        rationale=f"Tier 1: {pct:.0f}% on {len(credits)} item(s) ({cut.get('source', 'cut-scores')})",
+                        evidence_refs=[{"kind": "tier1", "items": len(credits), "pct": round(pct, 1)}])
+        summary[f"{comp_id}/{code}"] = {"pct": round(pct, 1), "score": score}
+    if attempt:
+        for comp_id, code in paper.get("seeded_covers") or [["C1", "H1"]]:
+            if comp_id in expect:
+                store.add_score(cycle_id, comp_id, code, attempt["score"], "auto", scored_by="tier1",
+                                rationale=f"Seeded-error pack: caught {attempt['caught']} of {attempt['caught'] + attempt['missed']}, "
+                                          f"{attempt['false_flags']} false flag(s)",
+                                evidence_refs=[{"kind": "attempt", "pack_id": pack["pack_id"], **attempt}])
+                summary[f"{comp_id}/{code}"] = {"seeded": attempt}
+    policy_pct = 100 * sum(policy) / len(policy) if policy else 0.0
+    sjt_pct = 100 * sum(c3_sjt) / len(c3_sjt) if c3_sjt else 0.0
+    gate_cut = cut.get("gate") or {"policy_pct": 80, "sjt_pct": 70}
+    passed = bool(policy) and bool(c3_sjt) and policy_pct >= gate_cut["policy_pct"] and sjt_pct >= gate_cut["sjt_pct"]
+    store.set_gate(cycle_id, policy_pct, sjt_pct, passed)
+    # Every AI_INTERVIEW and DEEP competency gets a Tier 2 interview.
+    for comp_id, exp in expect.items():
+        if exp["depth"] in ("DEEP", "AI_INTERVIEW"):
+            store.ensure_interview(cycle_id, comp_id)
+    tier1 = json.loads(cycle.get("tier1_json") or "{}")
+    tier1["result"] = {"groups": summary, "gate": {"policy_pct": round(policy_pct, 1), "sjt_pct": round(sjt_pct, 1), "passed": passed},
+                       "integrity": {k: int(v) for k, v in (integrity or {}).items() if str(v).isdigit()},
+                       "answered": sum(1 for v in answers.values() if v)}
+    if not store.update_cycle(cycle_id, expect_status="tier1", status="tier2", tier1_json=json.dumps(tier1)):
+        raise CapabilityError("CAP_TIER1_TWICE", "Your answers were already submitted.", 409)
+    governance.record_audit(user["id"], user["role"], "cap_tier1_submitted", f"/cap/cycles/{cycle_id}/tier1",
+                            details={"gate_passed": passed})
+    return tier1["result"]
+
+
+# ---------------------------------------------------------------------------
+# Tier 2: Agent 4 structured interview
+# ---------------------------------------------------------------------------
+
+def _comp(framework_id: str, comp_id: str) -> dict:
+    comp = next((c for c in store.competencies(framework_id) if c["comp_id"] == comp_id), None)
+    if not comp:
+        raise CapabilityError("CAP_UNKNOWN", "Unknown competency.", 404)
+    return comp
+
+
+def _interview_payload(cycle: dict, comp_id: str) -> dict:
+    fw = store.require_framework(cycle["framework_id"])
+    comp = _comp(fw["framework_id"], comp_id)
+    exp = store.expectations(fw["framework_id"], cycle["target_band"])[comp_id]
+    level = exp["expected_level"]
+    all_anchors = store.anchors(fw["framework_id"], comp_id)
+    band = store.band(fw["framework_id"], cycle["target_band"]) or {}
+    return {
+        "comp": {"comp_id": comp_id, "name": comp["name"], "question": comp["question"],
+                 "skills": [{"skill_code": s["skill_code"], "kind": s["kind"], "name": s["name"]} for s in comp["skills"]]},
+        "band": {"band_id": band.get("band_id", cycle["target_band"]), "title": band.get("title", ""),
+                 "scope": band.get("scope", ""), "expected_level": level, "depth": exp["depth"]},
+        "anchors": {str(lv): all_anchors[lv] for lv in (level - 1, level, level + 1) if lv in all_anchors},
+    }
+
+
+def interview_targets(cycle: dict) -> list[dict]:
+    fw = store.require_framework(cycle["framework_id"])
+    expect = store.expectations(fw["framework_id"], cycle["target_band"])
+    comps = {c["comp_id"]: c for c in store.competencies(fw["framework_id"])}
+    ivs = store.interviews(cycle["cap_cycle_id"])
+    out = []
+    for comp_id, exp in sorted(expect.items(), key=lambda kv: comps[kv[0]]["sort_order"]):
+        if exp["depth"] in ("DEEP", "AI_INTERVIEW"):
+            out.append({"comp_id": comp_id, "name": comps[comp_id]["name"], "depth": exp["depth"],
+                        "expected_level": exp["expected_level"], "interview": ivs.get(comp_id)})
+    return out
+
+
+def _advance_if_interviews_done(cycle_id: str) -> bool:
+    ivs = store.interviews(cycle_id)
+    if ivs and all(iv["status"] != "open" for iv in ivs.values()):
+        return store.update_cycle(cycle_id, expect_status="tier2", status="confirming")
+    return False
+
+
+def interview_view(cycle_id: str, comp_id: str, user: dict) -> dict:
+    cycle = _cycle(cycle_id)
+    if user["id"] != cycle["user_id"]:
+        raise PermissionError("Access restricted")
+    if cycle["status"] != "tier2":
+        raise CapabilityError("CAP_STATUS", "The interview stage is not open for this cycle.", 409)
+    iv = store.get_interview(cycle_id, comp_id)
+    if not iv:
+        raise CapabilityError("CAP_UNKNOWN", "No interview for that competency in this cycle.", 404)
+    notice = None
+    if iv["status"] == "open" and not iv["transcript"]:
+        notice = _agent_turn(cycle, comp_id, iv)
+        iv = store.get_interview(cycle_id, comp_id)
+    payload = _interview_payload(cycle, comp_id)
+    return {"cycle": cycle, "interview": iv, "comp": payload["comp"], "band": payload["band"], "notice": notice,
+            "targets": interview_targets(cycle)}
+
+
+def _agent_turn(cycle: dict, comp_id: str, iv: dict) -> str | None:
+    """Asks Agent 4 for the next question (or completion). Returns a user-facing notice or None."""
+    payload = _interview_payload(cycle, comp_id)
+    probes_left = MAX_PROBES - iv["probes_used"]
+    opening = not iv["transcript"]
+    try:
+        result = api_client.backend_cap_interview_turn({**payload, "transcript": iv["transcript"],
+                                                         "probes_left": probes_left}) or {}
+    except BackendAPIError:
+        store.save_interview(cycle["cap_cycle_id"], comp_id, status="failed")
+        _advance_if_interviews_done(cycle["cap_cycle_id"])
+        return "The AI interviewer is unavailable. The assessor will score this competency directly."
+    question = sanitise_text(result.get("question"), 800)
+    if result.get("done") and not opening or not question:
+        return _close_interview(cycle, comp_id)
+    transcript = iv["transcript"] + [{"role": "agent", "text": question, "at": store.now()}]
+    store.save_interview(cycle["cap_cycle_id"], comp_id, transcript=transcript,
+                         probes_used=iv["probes_used"] + (0 if opening else 1),
+                         generated_by="agent" if result.get("generated_by") == "agent" else "rules")
+    return None
+
+
+def interview_answer(cycle_id: str, comp_id: str, answer: str, user: dict, *, finish: bool = False) -> str | None:
+    cycle = _cycle(cycle_id)
+    if user["id"] != cycle["user_id"]:
+        raise PermissionError("Access restricted")
+    if cycle["status"] != "tier2":
+        raise CapabilityError("CAP_STATUS", "The interview stage is not open for this cycle.", 409)
+    iv = store.get_interview(cycle_id, comp_id)
+    if not iv or iv["status"] != "open":
+        raise CapabilityError("CAP_STATUS", "This interview is already closed.", 409)
+    text = " ".join(str(answer or "").split())[:3000]
+    if text:
+        if len(text) < 2:
+            raise CapabilityError("CAP_ANSWER", "Write an answer before sending it.")
+        iv["transcript"].append({"role": "candidate", "text": text, "at": store.now()})
+        store.save_interview(cycle_id, comp_id, transcript=iv["transcript"])
+    elif not finish:
+        raise CapabilityError("CAP_ANSWER", "Write an answer before sending it.")
+    if finish or iv["probes_used"] >= MAX_PROBES:
+        if not any(t["role"] == "candidate" for t in iv["transcript"]):
+            raise CapabilityError("CAP_ANSWER", "Answer the opening question at least once before finishing.")
+        return _close_interview(cycle, comp_id)
+    return _agent_turn(cycle, comp_id, store.get_interview(cycle_id, comp_id))
+
+
+def verify_draft(draft: dict, transcript: list[dict], expected_level: int) -> list[str]:
+    """Deterministic check of an Agent 4 draft (also run inside the agent)."""
+    failures = []
+    skills = draft.get("skills") if isinstance(draft, dict) else None
+    if not isinstance(skills, list) or sorted(s.get("skill_code") for s in skills if isinstance(s, dict)) != list(SKILL_CODES):
+        return ["the draft must score exactly H1, H2 and S1"]
+    said = " ".join(" ".join(t["text"].split()).lower() for t in transcript if t.get("role") == "candidate")
+    for s in skills:
+        score, quote, level = s.get("score"), " ".join(str(s.get("quote") or "").split()).lower(), s.get("anchor_level")
+        code = s.get("skill_code")
+        if not isinstance(score, int) or isinstance(score, bool) or not 1 <= score <= 5:
+            failures.append(f"{code}: score must be an integer 1-5")
+            continue
+        if not 8 <= len(quote) <= 300 or quote not in said:
+            failures.append(f"{code}: the quote must be 8-300 characters copied word for word from the candidate")
+        band_level = expected_level - 1 if score <= 2 else (expected_level + 1 if score == 5 else expected_level)
+        if level != band_level:
+            failures.append(f"{code}: anchor_level must be {band_level} for a score of {score}")
+    return failures
+
+
+def _close_interview(cycle: dict, comp_id: str) -> str | None:
+    cycle_id = cycle["cap_cycle_id"]
+    iv = store.get_interview(cycle_id, comp_id)
+    payload = _interview_payload(cycle, comp_id)
+    notice = None
+    try:
+        result = api_client.backend_cap_interview_draft({**payload, "transcript": iv["transcript"]}) or {}
+    except BackendAPIError:
+        store.save_interview(cycle_id, comp_id, status="failed")
+        _advance_if_interviews_done(cycle_id)
+        return "The AI interviewer is unavailable. The assessor will score this competency directly."
+    expected = payload["band"]["expected_level"]
+    if result.get("generated_by") == "agent" and not verify_draft(result, iv["transcript"], expected):
+        for s in result["skills"]:
+            store.add_score(cycle_id, comp_id, s["skill_code"], s["score"], "ai_draft", scored_by="agent4",
+                            rationale=sanitise_text(s.get("why"), 400),
+                            evidence_refs=[{"kind": "quote", "interview_id": iv["interview_id"], "text": sanitise_text(s["quote"], 300),
+                                            "anchor_level": s["anchor_level"]}])
+        store.save_interview(cycle_id, comp_id, status="drafted", draft=result, generated_by="agent")
+    else:
+        store.save_interview(cycle_id, comp_id, status="drafted", draft={"skills": [], "note": "assessor to score"},
+                             generated_by="rules")
+        notice = "The interview is recorded. The assessor will score it from the transcript."
+    _advance_if_interviews_done(cycle_id)
+    return notice
+
+
+# ---------------------------------------------------------------------------
+# Assessor confirmation, second score, decision
+# ---------------------------------------------------------------------------
+
+def _require_assessor(cycle: dict, user: dict) -> None:
+    if user["id"] != cycle.get("assessor_id"):
+        raise PermissionError("Only the cycle's assessor confirms scores.")
+    role_grants.sod_check("cap_confirm", user["id"], subject_id=cycle["user_id"], item_id=cycle["cap_cycle_id"],
+                          active_role=user["role"])
+
+
+def confirm_view(cycle_id: str, user: dict) -> dict:
+    cycle = _cycle(cycle_id)
+    _require_assessor(cycle, user)
+    fw = store.require_framework(cycle["framework_id"])
+    expect = store.expectations(fw["framework_id"], cycle["target_band"])
+    rows = store.scores(cycle_id)
+    ivs = store.interviews(cycle_id)
+    pct = int((fw["cut_scores"] or {}).get("double_score_pct", 15))
+    comps = []
+    for comp in store.competencies(fw["framework_id"]):
+        exp = expect.get(comp["comp_id"])
+        if not exp or exp["depth"] == "GATE":
+            continue
+        level = exp["expected_level"]
+        all_anchors = store.anchors(fw["framework_id"], comp["comp_id"])
+        skills = []
+        for skill in comp["skills"]:
+            mine = [r for r in rows if r["comp_id"] == comp["comp_id"] and r["skill_code"] == skill["skill_code"]]
+            pick = lambda src: next((r for r in sorted(mine, key=lambda r: r["created_at"], reverse=True) if r["source"] == src), None)  # noqa: E731
+            skills.append({**skill, "auto": pick("auto"), "draft": pick("ai_draft"), "assessor": pick("assessor"),
+                           "second": pick("second_scorer")})
+        comps.append({**comp, "depth": exp["depth"], "expected_level": level,
+                      "anchors": [(lv, all_anchors.get(lv)) for lv in (level - 1, level, level + 1)],
+                      "interview": ivs.get(comp["comp_id"]), "skills": skills,
+                      "double": exp["depth"] in ("DEEP", "AI_INTERVIEW") and double_score_selected(cycle_id, comp["comp_id"], pct)})
+    return {"cycle": cycle, "comps": comps, "readiness": band_readiness(cycle_id), "gate": store.get_gate(cycle_id),
+            "attempt": store.get_attempt(cycle_id), "framework": fw}
+
+
+def confirm_scores(cycle_id: str, form: dict, user: dict) -> int:
+    """form: {"score_C1_H1": "3", "reason_C1_H1": "..."}. Writes assessor rows. Returns how many."""
+    cycle = _cycle(cycle_id)
+    _require_assessor(cycle, user)
+    if cycle["status"] not in ("tier2", "confirming"):
+        raise CapabilityError("CAP_STATUS", "Scores can be confirmed once Tier 1 is submitted and before the decision.", 409)
+    view = confirm_view(cycle_id, user)
+    pending = []
+    for comp in view["comps"]:
+        for skill in comp["skills"]:
+            key = f"{comp['comp_id']}_{skill['skill_code']}"
+            raw = str(form.get(f"score_{key}") or "").strip()
+            if not raw:
+                continue
+            if not raw.isdigit() or not 1 <= int(raw) <= 5:
+                raise CapabilityError("CAP_SCORE", f"{comp['comp_id']} {skill['skill_code']}: choose a score from 1 to 5.")
+            score = int(raw)
+            reason = sanitise_text(form.get(f"reason_{key}"), 400)
+            baseline = skill["draft"] or (skill["auto"] if comp["depth"] == "AUTOMATED" else None)
+            if baseline and score != baseline["score"] and len(reason) < 10:
+                raise CapabilityError("CAP_SCORE_REASON", f"Say why you changed {comp['comp_id']} {skill['skill_code']} "
+                                                          f"from {baseline['score']} to {score}.")
+            current = skill["assessor"]
+            if current and current["score"] == score and not reason:
+                continue  # unchanged
+            pending.append((comp["comp_id"], skill["skill_code"], score, reason or None, baseline))
+    for comp_id, code, score, reason, baseline in pending:
+        refs = list(baseline["evidence_refs"]) if baseline else []
+        store.add_score(cycle_id, comp_id, code, score, "assessor", scored_by=user["id"], rationale=reason, evidence_refs=refs)
+    if pending:
+        governance.record_audit(user["id"], user["role"], "cap_scores_confirmed", f"/cap/cycles/{cycle_id}/confirm",
+                                details={"skills": len(pending)})
+    return len(pending)
+
+
+def second_score(cycle_id: str, comp_id: str, form: dict, user: dict) -> int:
+    cycle = _cycle(cycle_id)
+    if not _holds(user, *ASSESSOR_ROLES) or user["role"] not in ASSESSOR_ROLES:
+        raise PermissionError("Access restricted")
+    fw = store.require_framework(cycle["framework_id"])
+    pct = int((fw["cut_scores"] or {}).get("double_score_pct", 15))
+    if not double_score_selected(cycle_id, comp_id, pct):
+        raise CapabilityError("CAP_NOT_SELECTED", "That competency wasn't selected for a second score.")
+    firsts = {r["scored_by"] for r in store.scores(cycle_id) if r["comp_id"] == comp_id and r["source"] == "assessor"}
+    if not firsts:
+        raise CapabilityError("CAP_NOT_CONFIRMED", "The assessor hasn't confirmed this competency yet.")
+    role_grants.sod_check("cap_second_score", user["id"], subject_id=cycle["user_id"],
+                          origin_id=user["id"] if user["id"] in firsts else None, item_id=f"{cycle_id}:{comp_id}",
+                          active_role=user["role"])
+    written = 0
+    for code in SKILL_CODES:
+        raw = str(form.get(f"score_{comp_id}_{code}") or "").strip()
+        if raw.isdigit() and 1 <= int(raw) <= 5:
+            store.add_score(cycle_id, comp_id, code, int(raw), "second_scorer", scored_by=user["id"])
+            written += 1
+    governance.record_audit(user["id"], user["role"], "cap_second_score", f"/cap/cycles/{cycle_id}/second-score",
+                            details={"comp_id": comp_id, "skills": written})
+    return written
+
+
+def _course_for(comp_name: str) -> dict | None:
+    words = {w for w in comp_name.lower().replace("&", " ").split() if len(w) > 3}
+    c = store.conn()
+    try:
+        rows = c.execute("SELECT course_id, course_title FROM training_catalogue").fetchall()
+    except Exception:  # noqa: BLE001 -- no catalogue in a bare database
+        return None
+    finally:
+        c.close()
+    for row in rows:
+        title = (row[1] or "").lower()
+        if words and sum(1 for w in words if w in title) >= 2:
+            return {"course_id": row[0], "title": row[1]}
+    return None
+
+
+def decide_cycle(cycle_id: str, user: dict, today: date | None = None) -> Readiness:
+    cycle = _cycle(cycle_id)
+    _require_assessor(cycle, user)
+    if cycle["status"] not in ("tier2", "confirming"):
+        raise CapabilityError("CAP_STATUS", "This cycle can't be decided now.", 409)
+    readiness = band_readiness(cycle_id)
+    if not readiness.complete:
+        missing = ", ".join(f"{c} {s}" for c, s in readiness.missing)
+        parts = [f"Score these skills first: {missing}." if missing else "",
+                 "The C3 gate is not decided yet." if readiness.gate_passed is None else ""]
+        raise CapabilityError("CAP_INCOMPLETE", " ".join(p for p in parts if p))
+    if not store.update_cycle(cycle_id, expect_status=("tier2", "confirming"), status="decided", decided_at=store.now(),
+                              verdict_json=json.dumps(readiness.to_dict())):
+        raise CapabilityError("CAP_STATUS", "Someone decided this cycle a moment ago. Reload to see it.", 409)
+    today = today or date.today()
+    fw = store.require_framework(cycle["framework_id"])
+    names = {c["comp_id"]: c["name"] for c in store.competencies(fw["framework_id"])}
+    actions = []
+    for s in readiness.blocking:
+        course = _course_for(names.get(s.comp_id, ""))
+        anchor = store.anchors(fw["framework_id"], s.comp_id).get(s.expected_level, {})
+        actions.append({
+            "title": f"{s.comp_id} {names.get(s.comp_id, '')}: close the {s.kind} gap ({s.skill_code} scored {s.score})"[:140],
+            "action_type": "training" if course else "practice", "skill": names.get(s.comp_id),
+            "due_date": (today + timedelta(days=45)).isoformat(),
+            "detail": (f"Course {course['course_id']}: {course['title']}. " if course else "")
+                      + f"Target behaviour (L{s.expected_level}): {anchor.get(s.kind, '')}"[:500],
+            "success_measure": f"Shows the L{s.expected_level} {s.kind} behaviour in real work, with evidence, at the next cycle.",
+            "source": "plan"})
+    if actions:
+        lifecycle_store.add_actions(cycle["user_id"], actions, user["id"])
+    verdict = verdict_text(readiness)
+    engagement.notify([cycle["user_id"], cycle.get("manager_id")], "capability", f"Capability result: {verdict}",
+                      f"Target band {cycle['target_band']}. {len(actions)} development action(s) added.",
+                      f"/cap/cycles/{cycle_id}")
+    governance.record_audit(user["id"], user["role"], "cap_cycle_decided", f"/cap/cycles/{cycle_id}",
+                            details={"ready": readiness.ready, "blocking": len(readiness.blocking)})
+    return readiness
+
+
+def scorecard(cycle_id: str, user: dict) -> dict:
+    cycle = _cycle(cycle_id)
+    if not can_view(cycle, user):
+        raise PermissionError("Access restricted")
+    fw = store.require_framework(cycle["framework_id"])
+    if cycle["status"] == "decided" and cycle.get("verdict_json"):
+        data = json.loads(cycle["verdict_json"])
+        frozen = True
+    else:
+        data = band_readiness(cycle_id).to_dict()
+        frozen = False
+    by_comp: dict[str, list] = {}
+    for s in data["skills"]:
+        by_comp.setdefault(s["comp_id"], []).append(s)
+    rows = []
+    for comp in store.competencies(fw["framework_id"]):
+        skills = by_comp.get(comp["comp_id"])
+        if not skills:
+            continue
+        hard = [s["score"] for s in skills if s["kind"] == "hard"]
+        soft = [s["score"] for s in skills if s["kind"] == "soft"]
+        blocking_codes = {(b["comp_id"], b["skill_code"]) for b in data["blocking"]}
+        rows.append({"comp_id": comp["comp_id"], "name": comp["name"], "depth": skills[0]["depth"],
+                     "expected_level": skills[0]["expected_level"],
+                     "hard": None if None in hard else min(hard), "soft": soft[0] if soft else None, "skills": skills,
+                     "blocking": any((comp["comp_id"], s["skill_code"]) in blocking_codes for s in skills)})
+    exp = store.expectations(fw["framework_id"], cycle["target_band"])
+    pct = int((fw["cut_scores"] or {}).get("double_score_pct", 15))
+    double = [cid for cid, e in exp.items() if e["depth"] in ("DEEP", "AI_INTERVIEW") and double_score_selected(cycle_id, cid, pct)]
+    return {"cycle": cycle, "data": data, "rows": rows, "frozen": frozen, "verdict": verdict_text(data), "double_selected": double,
+            "gate": store.get_gate(cycle_id), "c3_expected": (exp.get("C3") or {}).get("expected_level"),
+            "framework": fw, "band": store.band(fw["framework_id"], cycle["target_band"]),
+            "targets": interview_targets(cycle) if cycle["status"] in ("tier2", "confirming", "decided") else [],
+            "tier1": json.loads(cycle.get("tier1_json") or "{}").get("result")}
+
+
+# ---------------------------------------------------------------------------
+# Team heatmap and leader metrics
+# ---------------------------------------------------------------------------
+
+def _latest_cycles(user_ids) -> dict[str, dict]:
+    """Per person: the newest decided cycle, else the newest open one (cycles come newest first)."""
+    out: dict[str, dict] = {}
+    for cyc in store.list_cycles(user_ids=list(user_ids), limit=5000):
+        if cyc["status"] == "cancelled":
+            continue
+        current = out.get(cyc["user_id"])
+        if current is None or (current["status"] != "decided" and cyc["status"] == "decided"):
+            out[cyc["user_id"]] = cyc
+    return out
+
+
+def team_heatmap(manager_id: str | None, dept_id: str | None, band_filter: str | None = None) -> dict:
+    fw = store.require_framework()
+    comps = store.competencies(fw["framework_id"])
+    users = db.list_users()
+    if manager_id:
+        people = [u for u in users if u.get("manager_id") == manager_id]
+    elif dept_id:
+        members = {p["user_id"] for p in lifecycle_store.profiles_for([u["user_id"] for u in users]).values()
+                   if p.get("dept_id") == dept_id}
+        people = [u for u in users if u["user_id"] in members]
+    else:
+        people = [u for u in users if u["role"] != "admin"]
+    bands = store.bands_for([u["user_id"] for u in people])
+    people = [u for u in people if u["user_id"] in bands and (not band_filter or bands[u["user_id"]] == band_filter)]
+    cycles = _latest_cycles([u["user_id"] for u in people])
+    all_exp = store.all_expectations(fw["framework_id"])
+    rows = []
+    for person in sorted(people, key=lambda u: (bands[u["user_id"]], u["full_name"])):
+        band_id = bands[person["user_id"]]
+        cyc = cycles.get(person["user_id"])
+        exp = all_exp.get(cyc["target_band"] if cyc else band_id, {})
+        cells = {}
+        if cyc:
+            data = json.loads(cyc["verdict_json"]) if cyc["status"] == "decided" and cyc.get("verdict_json") else \
+                band_readiness(cyc["cap_cycle_id"]).to_dict()
+            by_comp: dict[str, list] = {}
+            for s in data["skills"]:
+                by_comp.setdefault(s["comp_id"], []).append(s)
+            for comp in comps:
+                e = exp.get(comp["comp_id"])
+                if not e:
+                    continue
+                if e["depth"] == "GATE":
+                    cells[comp["comp_id"]] = {"gate": data["gate_passed"], "expected": e["expected_level"]}
+                    continue
+                scores = [s["score"] for s in by_comp.get(comp["comp_id"], []) if s["score"] is not None]
+                observed = observed_level(min(scores), e["expected_level"]) if scores else None
+                cells[comp["comp_id"]] = {"observed": observed, "expected": e["expected_level"], "depth": e["depth"],
+                                          "status": None if observed is None else ("below" if observed < e["expected_level"] else
+                                                                                   "above" if observed > e["expected_level"] else "at")}
+            verdict = verdict_text(data)
+        else:
+            verdict = "No cycle yet"
+        rows.append({"user": person, "band": band_id, "cycle": cyc, "cells": cells, "verdict": verdict})
+    band_id = band_filter or (rows[0]["band"] if rows else None)
+    return {"comps": comps, "rows": rows, "expected": all_exp.get(band_id, {}) if band_id else {}, "band": band_id,
+            "bands": store.bands(fw["framework_id"])}
+
+
+def leader_metrics(dept_id: str | None = None) -> dict:
+    fw = store.require_framework()
+    cycles = store.list_cycles(limit=5000)
+    if dept_id:
+        members = {uid for uid, p in lifecycle_store.profiles_for([c["user_id"] for c in cycles]).items() if p.get("dept_id") == dept_id}
+        cycles = [c for c in cycles if c["user_id"] in members]
+    gates = store.gate_results([c["cap_cycle_id"] for c in cycles])
+    decided = [c for c in cycles if c["status"] == "decided" and c.get("verdict_json")]
+    by_band: dict[str, dict] = {}
+    for c in decided:
+        verdict = json.loads(c["verdict_json"])
+        row = by_band.setdefault(c["target_band"], {"band": c["target_band"], "decided": 0, "ready": 0})
+        row["decided"] += 1
+        row["ready"] += 1 if verdict.get("ready") else 0
+    for row in by_band.values():
+        row["pct"] = round(100 * row["ready"] / row["decided"]) if row["decided"] else None
+    pct = int((fw["cut_scores"] or {}).get("double_score_pct", 15))
+    pairs = []
+    for c in cycles:
+        rows = store.scores(c["cap_cycle_id"])
+        expect = store.expectations(c["framework_id"], c["target_band"])
+        for comp_id, exp in expect.items():
+            if exp["depth"] not in ("DEEP", "AI_INTERVIEW") or not double_score_selected(c["cap_cycle_id"], comp_id, pct):
+                continue
+            for code in SKILL_CODES:
+                first = next((r["score"] for r in rows if r["comp_id"] == comp_id and r["skill_code"] == code and r["source"] == "assessor"), None)
+                if first is None:
+                    continue
+                second = next((r["score"] for r in rows if r["comp_id"] == comp_id and r["skill_code"] == code
+                               and r["source"] == "second_scorer"), None)
+                pairs.append((first, second))
+    gate_rows = list(gates.values())
+    return {"cycles": len(cycles), "decided": len(decided), "open": sum(1 for c in cycles if c["status"] in ("tier1", "tier2", "confirming")),
+            "gate": {"n": len(gate_rows), "passed": sum(1 for g in gate_rows if g["passed"]),
+                     "pct": round(100 * sum(1 for g in gate_rows if g["passed"]) / len(gate_rows)) if gate_rows else None},
+            "ready": round(100 * sum(1 for c in decided if json.loads(c["verdict_json"]).get("ready")) / len(decided)) if decided else None,
+            "by_band": sorted(by_band.values(), key=lambda r: r["band"]), "agreement": agreement(pairs),
+            "self_approvals": len(role_grants.self_approvals()), "sod_mode": role_grants.sod_mode(),
+            "cut_source": (fw["cut_scores"] or {}).get("source", "")}

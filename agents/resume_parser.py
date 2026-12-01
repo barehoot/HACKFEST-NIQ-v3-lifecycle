@@ -29,14 +29,26 @@ def _extract_pdf_text(file_path: Path) -> str:
     return "\n".join(pages)
 
 
-def _extract_docx_text(file_path: Path) -> str:
-    # Table cells are not walked -- a resume laid out purely in tables
-    # would lose that content. Nice-to-have for later, not needed for
-    # the hackathon's sample resumes; flagged here rather than dropped
-    # silently.
+def _docx_lines(document) -> list[str]:
+    """Body paragraphs, then every table cell (JDs often put requirements in tables)."""
+    lines = [p.text for p in document.paragraphs if p.text.strip()]
+    seen = set()
+    for table in document.tables:
+        for row in table.rows:
+            cells = []
+            for cell in row.cells:
+                text = cell.text.strip()
+                if text and id(cell._tc) not in seen:  # merged cells repeat the same element
+                    seen.add(id(cell._tc))
+                    cells.append(text)
+            if cells:
+                lines.append(" | ".join(cells))
+    return lines
+
+
+def _extract_docx_text(file_path) -> str:
     document = Document(file_path)
-    paragraphs = [p.text for p in document.paragraphs if p.text.strip()]
-    return "\n".join(paragraphs)
+    return "\n".join(_docx_lines(document))
 
 
 def _extract_txt_text(file_path: Path) -> str:
@@ -83,6 +95,33 @@ def extract_resume_text(file_path: str) -> str:
         )
 
     return text
+
+
+JD_MAX_BYTES = 2 * 1024 * 1024
+JD_MAX_CHARS = 40_000
+
+
+def extract_jd_text(data: bytes, extension: str) -> str:
+    """Plain text of an uploaded job description, from bytes held in memory (the file is never
+    written to disk). Max 2 MB in, 40,000 characters out. Returns "" when there is no text layer
+    (e.g. a scanned PDF); the caller decides what that means."""
+    import io
+
+    if len(data) > JD_MAX_BYTES:
+        raise ValueError("The file is larger than 2 MB.")
+    extension = extension.lower()
+    if extension == ".pdf":
+        reader = PdfReader(io.BytesIO(data))
+        text = "\n".join(page.extract_text() or "" for page in reader.pages)
+    elif extension == ".docx":
+        text = "\n".join(_docx_lines(Document(io.BytesIO(data))))
+    elif extension == ".txt":
+        text = data.decode("utf-8", errors="replace")
+    else:
+        raise ValueError(f"Unsupported file type '{extension}'.")
+    lines = [" ".join(line.split()) for line in text.replace("\r", "\n").split("\n")]
+    text = "\n".join(line for line in lines if line)
+    return text[:JD_MAX_CHARS]
 
 
 def print_extraction_preview(file_path, preview_chars=300):

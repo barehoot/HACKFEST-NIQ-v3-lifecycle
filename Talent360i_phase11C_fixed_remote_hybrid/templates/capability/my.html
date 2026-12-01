@@ -1,0 +1,28 @@
+{% extends 'base.html' %}{% block title %}My Capability{% endblock %}{% block breadcrumb %}Capability / Mine{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">GDO AI-ERA CAPABILITY FRAMEWORK</p><h1>My capability</h1>
+  <p>12 competencies, scored 1-3-5 against your band's expected level. You're <b>ready for a band</b> when every DEEP skill scores 3+, no other skill scores 1, and the C3 Responsible-AI gate is passed.{% if band %} Your band: <b>{{ band }}</b>.{% endif %}</p></div>
+  <a class="btn-ghost" href="/cap/framework">The framework &amp; bands →</a></div>
+{% if notice %}<div class="flash ok" role="status">{{ notice }}</div>{% endif %}
+
+<section class="lc-section lc-card">
+  <div class="lc-card-head"><div><h2>My assessments</h2><p>Sit Tier 1, then the Tier 2 interview. An assessor confirms every DEEP and AI INTERVIEW score.</p></div></div>
+  {% if mine %}
+  <div class="table-wrap"><table><thead><tr><th>Cycle</th><th>Band</th><th>Purpose</th><th>Stage</th><th>Assessor</th><th></th></tr></thead><tbody>
+  {% for c in mine %}<tr><td>{{ c.cap_cycle_id }}<br><small>{{ c.created_at[:10] }}</small></td><td>{{ c.current_band }} → <b>{{ c.target_band }}</b></td>
+    <td>{{ c.purpose|title }}</td><td>{{ verdicts[c.cap_cycle_id] }}</td><td>{{ c.assessor_name or '—' }}</td>
+    <td>{% if c.status == 'tier1' %}<a class="button primary" href="/cap/cycles/{{ c.cap_cycle_id }}/tier1">Start Tier 1</a>{% else %}<a class="button secondary" href="/cap/cycles/{{ c.cap_cycle_id }}">Open</a>{% endif %}</td></tr>{% endfor %}
+  </tbody></table></div>
+  {% else %}<div class="lc-empty">No capability assessment yet. Your manager, leader or HR partner starts one.</div>{% endif %}
+</section>
+
+{% if assessing %}
+<section class="lc-section lc-card">
+  <div class="lc-card-head"><div><h2>People I assess</h2><p>Confirm or change each AI draft against the anchors, then decide. You can never assess yourself.</p></div></div>
+  <div class="table-wrap"><table><thead><tr><th>Person</th><th>Band</th><th>Stage</th><th></th></tr></thead><tbody>
+  {% for c in assessing %}<tr><td><b>{{ c.person_name }}</b><br><small>{{ c.cap_cycle_id }}</small></td><td>{{ c.current_band }} → <b>{{ c.target_band }}</b></td><td>{{ verdicts[c.cap_cycle_id] }}</td>
+    <td>{% if c.status in ('tier2', 'confirming') %}<a class="button primary" href="/cap/cycles/{{ c.cap_cycle_id }}/confirm">Confirm scores</a>{% else %}<a class="button secondary" href="/cap/cycles/{{ c.cap_cycle_id }}">Open</a>{% endif %}</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% endif %}
+{% endblock %}

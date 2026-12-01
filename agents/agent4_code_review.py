@@ -59,7 +59,8 @@ class CodeReviewInputError(ValueError):
     pass
 
 
-_CODE_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f​-‏‪-‮⁠﻿]")
+# Zero-width and bidirectional control characters, written as escapes (never literally: "trojan source").
+_CODE_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060\ufeff]")
 
 
 def wrap_code(code):

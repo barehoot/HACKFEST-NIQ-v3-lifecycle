@@ -1,0 +1,24 @@
+{% extends 'base.html' %}{% block title %}Capability Heatmap{% endblock %}{% block breadcrumb %}Capability / Heatmap{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">GDO AI-ERA CAPABILITY FRAMEWORK</p><h1>Team capability heatmap</h1>
+  <p>Each cell is the observed level (from the weakest skill's 1-3-5 score) against the band's expected level. Observed = expected for a 3 or 4, one below for a 1 or 2, one above for a 5. C3 shows the gate.</p></div>
+  <a class="btn-ghost" href="/cap/cycles">Cycles →</a></div>
+
+<form method="get" class="lc-filters">
+  <label>Band<select name="band"><option value="">All bands</option>{% for b in data.bands %}<option value="{{ b.band_id }}" {{ 'selected' if b.band_id == selected_band else '' }}>{{ b.band_id }} · {{ b.title }}</option>{% endfor %}</select></label>
+  {% if departments %}<label>Department<select name="dept"><option value="">All</option>{% for d in departments %}<option value="{{ d.dept_id }}" {{ 'selected' if d.dept_id == selected_dept else '' }}>{{ d.name }}</option>{% endfor %}</select></label>{% endif %}
+  <button class="button secondary" type="submit">Filter</button>
+</form>
+
+<section class="lc-section lc-card">
+  {% if data.rows %}
+  <div class="table-wrap"><table class="cap-heatmap"><thead><tr><th>Person</th><th>Band</th>{% for c in data.comps %}<th title="{{ c.name }}">{{ c.comp_id }}</th>{% endfor %}<th>Verdict</th></tr></thead><tbody>
+  {% if selected_band and data.expected %}<tr class="expected-row"><td colspan="2"><b>Expected ({{ selected_band }})</b></td>{% for c in data.comps %}{% set e = data.expected.get(c.comp_id) %}<td>{{ 'L' ~ e.expected_level if e else '' }}</td>{% endfor %}<td></td></tr>{% endif %}
+  {% for r in data.rows %}<tr><td>{% if r.cycle %}<a href="/cap/cycles/{{ r.cycle.cap_cycle_id }}">{{ r.user.full_name }}</a>{% else %}{{ r.user.full_name }}{% endif %}</td><td>{{ r.band }}</td>
+    {% for c in data.comps %}{% set cell = r.cells.get(c.comp_id) %}
+    <td>{% if not cell %}<span class="heat none">·</span>{% elif 'gate' in cell %}<span class="heat {{ 'at' if cell.gate else ('below' if cell.gate is false else 'none') }}">{{ 'Pass' if cell.gate else ('Fail' if cell.gate is false else '—') }}</span>{% elif cell.observed is none %}<span class="heat none" title="expected L{{ cell.expected }}">–/{{ cell.expected }}</span>{% else %}<span class="heat {{ cell.status }}" title="observed L{{ cell.observed }} vs expected L{{ cell.expected }}">{{ cell.observed }}/{{ cell.expected }}</span>{% endif %}</td>
+    {% endfor %}<td><small>{{ r.verdict }}</small></td></tr>{% endfor %}
+  </tbody></table></div>
+  {% else %}<div class="lc-empty">No one in scope has a band yet. Set bands on the Cycles page.</div>{% endif %}
+</section>
+{% endblock %}

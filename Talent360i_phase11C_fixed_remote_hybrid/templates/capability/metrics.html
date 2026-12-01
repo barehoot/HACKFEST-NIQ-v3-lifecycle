@@ -1,0 +1,23 @@
+{% extends 'base.html' %}{% block title %}Capability Metrics{% endblock %}{% block breadcrumb %}Capability / Metrics{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">GDO AI-ERA CAPABILITY FRAMEWORK · PILOT</p><h1>Capability metrics</h1>
+  <p>Cycles decided, ready rate by band, the C3 gate pass rate and assessor agreement. Separation of duties: <b>{{ m.sod_mode }}</b> mode.</p></div></div>
+<form method="get" class="lc-filters"><label>Department<select name="dept"><option value="">Whole organisation</option>{% for d in departments %}<option value="{{ d.dept_id }}" {{ 'selected' if d.dept_id == selected_dept else '' }}>{{ d.name }}</option>{% endfor %}</select></label>
+  <button class="button secondary" type="submit">Filter</button></form>
+
+<section class="lc-grid-3 lc-section">
+  <article class="lc-card"><p class="eyebrow">CYCLES DECIDED</p><h2>{{ m.decided }}</h2><small>{{ m.open }} open · {{ m.cycles }} in total</small></article>
+  <article class="lc-card"><p class="eyebrow">READY RATE</p><h2>{{ m.ready ~ '%' if m.ready is not none else '—' }}</h2><small>of decided cycles</small></article>
+  <article class="lc-card"><p class="eyebrow">C3 GATE PASS RATE</p><h2>{{ m.gate.pct ~ '%' if m.gate.pct is not none else '—' }}</h2><small>{{ m.gate.passed }} of {{ m.gate.n }}</small></article>
+  <article class="lc-card"><p class="eyebrow">ASSESSOR AGREEMENT (±1)</p><h2>{{ m.agreement.pct ~ '%' if m.agreement.pct is not none else '—' }}</h2>
+    <small>exact {{ m.agreement.exact_pct ~ '%' if m.agreement.exact_pct is not none else '—' }} · n = {{ m.agreement.n }} · {{ m.agreement.not_double_scored }} selected but not double-scored (never counted as agreement)</small></article>
+  <article class="lc-card"><p class="eyebrow">SELF-APPROVALS (PILOT)</p><h2>{{ m.self_approvals }}</h2><small>flagged in the audit log</small></article>
+  <article class="lc-card"><p class="eyebrow">CUT-SCORES</p><h2 style="font-size:1rem">{{ m.cut_source }}</h2></article>
+</section>
+
+<section class="lc-section lc-card"><div class="lc-card-head"><div><h2>Ready rate by target band</h2></div></div>
+  {% if m.by_band %}<div class="table-wrap"><table><thead><tr><th>Band</th><th>Decided</th><th>Ready</th><th>Rate</th></tr></thead><tbody>
+  {% for r in m.by_band %}<tr><td>{{ r.band }}</td><td>{{ r.decided }}</td><td>{{ r.ready }}</td><td>{{ r.pct ~ '%' if r.pct is not none else '—' }}</td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<div class="lc-empty">No decided cycles yet.</div>{% endif %}
+</section>
+{% endblock %}

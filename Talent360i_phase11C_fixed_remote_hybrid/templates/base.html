@@ -12,6 +12,8 @@
   <link rel="stylesheet" href="{{ url_for('static', path='css/lifecycle.css') }}">
 </head>
 <body class="talent-app finance-theme">
+{# A thin bar in the active role's colour: a screenshot or screen-share always shows which hat is on. #}
+{% if current_user %}<div class="active-role-bar role-{{ current_user.role }}" title="Acting as {{ current_user.role_label }}"></div>{% endif %}
 <div class="finance-shell">
   <aside class="finance-sidebar" id="sidebar" aria-label="Primary navigation">
     <div class="finance-brand-wrap">
@@ -119,6 +121,20 @@
         <a href="/admin/audit" class="{{ 'active' if request.url.path == '/admin/audit' else '' }}"><span>⌁</span>Audit & Runs</a>
         <a href="/admin/budget" class="{{ 'active' if request.url.path == '/admin/budget' else '' }}"><span>◷</span>Token Budget</a>
       {% endif %}
+      <p class="finance-nav-label">CAPABILITY (AI ERA)</p>
+      <a href="/cap/my" class="{{ 'active' if request.url.path.startswith('/cap/my') or (request.url.path.startswith('/cap/cycles') and current_user.role in ('employee', 'sme', 'scheduler')) else '' }}"><span>◎</span>My Capability</a>
+      {% if current_user.role in ('manager', 'leader', 'hr', 'admin') %}
+      <a href="/cap/cycles" class="{{ 'active' if request.url.path == '/cap/cycles' else '' }}"><span>▣</span>Capability Cycles</a>
+      <a href="/cap/heatmap" class="{{ 'active' if request.url.path == '/cap/heatmap' else '' }}"><span>▦</span>Capability Heatmap</a>
+      {% endif %}
+      <a href="/cap/framework" class="{{ 'active' if request.url.path == '/cap/framework' else '' }}"><span>◇</span>Framework &amp; Bands</a>
+      {% if current_user.role in ('sme', 'admin') %}
+      <a href="/cap/items" class="{{ 'active' if request.url.path.startswith('/cap/items') else '' }}"><span>✎</span>Capability Items</a>
+      {% endif %}
+      {% if current_user.role in ('leader', 'hr', 'admin') %}
+      <a href="/cap/metrics" class="{{ 'active' if request.url.path == '/cap/metrics' else '' }}"><span>◔</span>Capability Metrics</a>
+      <a href="/org/jd" class="{{ 'active' if request.url.path.startswith('/org/jd') else '' }}"><span>⇪</span>JD Upload to Skills</a>
+      {% endif %}
     </nav>
 
     <div class="finance-sidebar-bottom">
@@ -138,7 +154,8 @@
         <div class="finance-breadcrumb"><span>Talent 360i</span><i>/</i><strong>{% block breadcrumb %}Dashboard{% endblock %}</strong></div>
       </div>
       <div class="finance-top-actions">
-        <span class="framework-pill">{{ current_user.role_label }}</span>
+        {% if current_user.roles and current_user.roles|length > 1 %}{% include "partials/role_switcher.html" %}{% else %}
+        <span class="framework-pill">{{ current_user.role_label }}</span>{% endif %}
         {% if current_user.role in ('manager', 'leader', 'admin', 'hr') %}
         <form class="top-search" action="/people" method="get" role="search"><label class="visually-hidden" for="top-q">Search people</label>
           <input id="top-q" type="search" name="q" placeholder="⌕ Search people" maxlength="80"></form>
@@ -153,8 +170,12 @@
     {% set ai_pages = ['/employee/dashboard', '/employee/assessment/', '/employee/evidence/', '/employee/learning',
                        '/sme/generate', '/sme/questions', '/sme/assessment-reviews',
                        '/manager/validations', '/manager/learning', '/manager/training', '/learning/', '/leader/calibration/',
-                       '/people/', '/org/onboard/', '/org/skills', '/org/job-profiles/', '/employee/career', '/talent'] %}
+                       '/people/', '/org/onboard/', '/org/skills', '/org/job-profiles/', '/employee/career', '/talent',
+                       '/org/jd/', '/cap/cycles/'] %}
     <main class="finance-page">
+      {% if pilot_licence %}<div class="flash {{ 'err' if pilot_licence.urgent else 'info' }} pilot-licence" role="status">{{ pilot_licence.text }}</div>{% endif %}
+      {% if role_notice %}<div class="flash ok" role="status">{{ role_notice }}</div>{% endif %}
+      {% if self_approval_count %}<div class="flash warn" role="status"><b>Pilot mode:</b> {{ self_approval_count }} of your approvals were self-approvals (you acted on your own item in another role). Each one is flagged in the audit log.</div>{% endif %}
       {% for p in ai_pages if request.url.path.startswith(p) %}{% include "partials/ai_notice.html" %}{% endfor %}
       {% block content %}{% endblock %}
     </main>

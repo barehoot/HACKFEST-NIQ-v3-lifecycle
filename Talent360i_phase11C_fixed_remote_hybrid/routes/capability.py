@@ -1,0 +1,382 @@
+"""GDO AI-era capability framework: bands, capability cycles (Tier 1, Tier 2 interview, assessor
+confirmation, decision), the scorecard, team heatmap, leader metrics and the SME item queue.
+
+Who can do what (enforced again in services/capability.py):
+  manager (own reports), leader, hr, admin   set a person's band, start / cancel a cycle, see the heatmap
+  the person (subject)                        sits Tier 1 and the Tier 2 interview
+  the cycle's assessor                        confirms DEEP / AI INTERVIEW scores and decides (never their own cycle)
+  another manager / leader / hr               second-scores a selected competency
+  sme, admin                                  generate and approve Tier 1 items
+"""
+from __future__ import annotations
+
+import json
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi.responses import RedirectResponse
+
+from domain import governance
+from services import api_client, auth, capability, db, lifecycle_store, role_grants, security
+from services import capability_store as store
+from services.backend_api import BackendAPIError
+from services.capability_store import CapabilityError
+from routes.web import flash, pop_flash, render
+
+router = APIRouter()
+MANAGERS = ("manager", "leader", "hr", "admin")
+SME = ("sme", "admin")
+
+
+def _error_status(exc: CapabilityError) -> int:
+    return getattr(exc, "status", 400) or 400
+
+
+def _guard(fn):
+    try:
+        return fn()
+    except role_grants.SoDError as exc:
+        raise HTTPException(403, str(exc)) from None
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc) if str(exc) != "Access restricted" else "Access restricted") from None
+
+
+# ---------------------------------------------------------------------------
+# Lists, bands, start
+# ---------------------------------------------------------------------------
+
+@router.get("/cap/my")
+def cap_my(request: Request, user: dict = Depends(auth.require_user)):
+    mine = store.list_cycles(user_ids=[user["id"]])
+    assessing = store.list_cycles(assessor_id=user["id"])
+    return render(request, "capability/my.html", mine=mine, assessing=assessing, band=store.get_band(user["id"]),
+                  notice=pop_flash(request), verdicts={c["cap_cycle_id"]: _verdict(c) for c in mine + assessing})
+
+
+def _verdict(cycle: dict) -> str:
+    if cycle["status"] == "decided" and cycle.get("verdict_json"):
+        return capability.verdict_text(json.loads(cycle["verdict_json"]))
+    return {"tier1": "Tier 1 test to sit", "tier2": "Tier 2 interview", "confirming": "With the assessor",
+            "cancelled": "Cancelled"}.get(cycle["status"], cycle["status"])
+
+
+def cycles_page(request: Request, user: dict, status_code: int = 200, error: str | None = None):
+    try:
+        fw = store.require_framework()
+    except CapabilityError as exc:
+        return render(request, "capability/cycles.html", status_code=_error_status(exc), error=str(exc), people=[], cycles=[],
+                      bands=[], assessors=[], person_bands={}, verdicts={})
+    people = capability.people_in_scope(user)
+    ids = [p["user_id"] for p in people]
+    cycles = store.list_cycles(user_ids=ids) if user["role"] == "manager" else store.list_cycles()
+    return render(request, "capability/cycles.html", status_code=status_code, error=error, notice=pop_flash(request),
+                  people=people, person_bands=store.bands_for(ids), bands=store.bands(fw["framework_id"]),
+                  assessors=capability.assessor_options(), cycles=cycles, verdicts={c["cap_cycle_id"]: _verdict(c) for c in cycles},
+                  framework=fw)
+
+
+@router.get("/cap/cycles")
+def cap_cycles(request: Request, user: dict = Depends(auth.require_role(*MANAGERS))):
+    return cycles_page(request, user)
+
+
+@router.post("/cap/bands")
+def cap_set_band_form(request: Request, person: Annotated[str, Form()] = "", band_id: Annotated[str, Form()] = "",
+                      csrf_token: Annotated[str, Form()] = "", user: dict = Depends(auth.require_role(*MANAGERS))):
+    return cap_set_band(request, person, band_id, csrf_token, user)
+
+
+@router.post("/people/{user_id}/band")
+def cap_set_band(request: Request, user_id: str, band_id: Annotated[str, Form()] = "", csrf_token: Annotated[str, Form()] = "",
+                 user: dict = Depends(auth.require_role(*MANAGERS))):
+    security.validate_csrf(request, csrf_token)
+    try:
+        _guard(lambda: capability.set_band(security.clean_form_text(user_id, 80), security.clean_form_text(band_id, 4), user))
+    except CapabilityError as exc:
+        return cycles_page(request, user, status_code=_error_status(exc), error=str(exc))
+    flash(request, "Band saved.")
+    return RedirectResponse("/cap/cycles", status_code=303)
+
+
+@router.post("/cap/cycles")
+def cap_start(request: Request, person_id: Annotated[str, Form()] = "", target_band: Annotated[str, Form()] = "",
+              assessor_id: Annotated[str, Form()] = "", csrf_token: Annotated[str, Form()] = "",
+              user: dict = Depends(auth.require_role(*MANAGERS))):
+    security.validate_csrf(request, csrf_token)
+    try:
+        cycle_id = _guard(lambda: capability.start_cycle(
+            user_id=security.clean_form_text(person_id, 80), target_band=security.clean_form_text(target_band, 4) or None,
+            assessor_id=security.clean_form_text(assessor_id, 80) or None, user=user))
+    except CapabilityError as exc:
+        return cycles_page(request, user, status_code=_error_status(exc), error=str(exc))
+    flash(request, "Capability cycle started. The person was notified to sit Tier 1.")
+    return RedirectResponse(f"/cap/cycles/{cycle_id}", status_code=303)
+
+
+@router.post("/cap/cycles/{cycle_id}/cancel")
+def cap_cancel(request: Request, cycle_id: str, reason: Annotated[str, Form()] = "", csrf_token: Annotated[str, Form()] = "",
+               user: dict = Depends(auth.require_role(*MANAGERS))):
+    security.validate_csrf(request, csrf_token)
+    try:
+        _guard(lambda: capability.cancel_cycle(cycle_id, reason, user))
+    except CapabilityError as exc:
+        flash(request, str(exc))
+        return RedirectResponse(f"/cap/cycles/{security.clean_form_text(cycle_id, 40)}", status_code=303)
+    flash(request, "Cycle cancelled.")
+    return RedirectResponse("/cap/cycles", status_code=303)
+
+
+# ---------------------------------------------------------------------------
+# Scorecard
+# ---------------------------------------------------------------------------
+
+@router.get("/cap/cycles/{cycle_id}")
+def cap_scorecard(request: Request, cycle_id: str, user: dict = Depends(auth.require_user)):
+    try:
+        card = _guard(lambda: capability.scorecard(security.clean_form_text(cycle_id, 40), user))
+    except CapabilityError as exc:
+        raise HTTPException(_error_status(exc), str(exc)) from None
+    cycle = card["cycle"]
+    return render(request, "capability/scorecard.html", card=card, notice=pop_flash(request),
+                  is_subject=user["id"] == cycle["user_id"], is_assessor=user["id"] == cycle.get("assessor_id"),
+                  can_manage=capability.can_manage(cycle, user))
+
+
+# ---------------------------------------------------------------------------
+# Tier 1
+# ---------------------------------------------------------------------------
+
+@router.get("/cap/cycles/{cycle_id}/tier1")
+def cap_tier1(request: Request, cycle_id: str, user: dict = Depends(auth.require_user)):
+    try:
+        paper = _guard(lambda: capability.tier1_paper(cycle_id, user))
+    except CapabilityError as exc:
+        flash(request, str(exc))
+        return RedirectResponse(f"/cap/cycles/{security.clean_form_text(cycle_id, 40)}", status_code=303)
+    return render(request, "capability/tier1.html", paper=paper)
+
+
+@router.post("/cap/cycles/{cycle_id}/tier1")
+async def cap_tier1_submit(request: Request, cycle_id: str, user: dict = Depends(auth.require_user)):
+    form = await request.form()
+    security.validate_csrf(request, form.get("csrf_token", ""))
+    answers = {k[2:]: security.clean_form_text(v, 1) for k, v in form.items() if k.startswith("q_")}
+    flags = []
+    for key, value in form.items():
+        if key.startswith("flag_") and value:
+            row = key[5:]
+            if row.isdigit():
+                flags.append({"row": int(row), "col": security.clean_form_text(value, 20)})
+    try:
+        integrity = {"away": security.clean_form_text(form.get("integrity_away"), 6),
+                     "blocked_copy_paste": security.clean_form_text(form.get("integrity_paste"), 6)}
+        _guard(lambda: capability.submit_tier1(security.clean_form_text(cycle_id, 40), answers, flags[:100], user, integrity))
+    except CapabilityError as exc:
+        flash(request, str(exc))
+        return RedirectResponse(f"/cap/cycles/{security.clean_form_text(cycle_id, 40)}", status_code=303)
+    flash(request, "Tier 1 submitted. Next: the Tier 2 interview, one competency at a time.")
+    return RedirectResponse(f"/cap/cycles/{security.clean_form_text(cycle_id, 40)}", status_code=303)
+
+
+# ---------------------------------------------------------------------------
+# Tier 2 interview
+# ---------------------------------------------------------------------------
+
+@router.get("/cap/cycles/{cycle_id}/interview/{comp_id}")
+def cap_interview(request: Request, cycle_id: str, comp_id: str, user: dict = Depends(auth.require_user)):
+    try:
+        view = _guard(lambda: capability.interview_view(security.clean_form_text(cycle_id, 40), security.clean_form_text(comp_id, 4), user))
+    except CapabilityError as exc:
+        flash(request, str(exc))
+        return RedirectResponse(f"/cap/cycles/{security.clean_form_text(cycle_id, 40)}", status_code=303)
+    return render(request, "capability/interview.html", view=view, notice=view["notice"] or pop_flash(request))
+
+
+@router.post("/cap/cycles/{cycle_id}/interview/{comp_id}")
+def cap_interview_post(request: Request, cycle_id: str, comp_id: str, answer: Annotated[str, Form()] = "",
+                       finish: Annotated[str, Form()] = "", csrf_token: Annotated[str, Form()] = "",
+                       user: dict = Depends(auth.require_user)):
+    security.validate_csrf(request, csrf_token)
+    cycle_id, comp_id = security.clean_form_text(cycle_id, 40), security.clean_form_text(comp_id, 4)
+    try:
+        notice = _guard(lambda: capability.interview_answer(cycle_id, comp_id, security.clean_multiline_text(answer, 3000), user,
+                                                            finish=bool(finish)))
+    except CapabilityError as exc:
+        flash(request, str(exc))
+        return RedirectResponse(f"/cap/cycles/{cycle_id}/interview/{comp_id}", status_code=303)
+    if notice:
+        flash(request, notice)
+    iv = store.get_interview(cycle_id, comp_id)
+    if iv and iv["status"] != "open":
+        nxt = next((t for t in capability.interview_targets(store.get_cycle(cycle_id))
+                    if t["interview"] and t["interview"]["status"] == "open"), None)
+        if nxt:
+            return RedirectResponse(f"/cap/cycles/{cycle_id}/interview/{nxt['comp_id']}", status_code=303)
+        return RedirectResponse(f"/cap/cycles/{cycle_id}", status_code=303)
+    return RedirectResponse(f"/cap/cycles/{cycle_id}/interview/{comp_id}#latest", status_code=303)
+
+
+# ---------------------------------------------------------------------------
+# Assessor: confirm, second score, decide
+# ---------------------------------------------------------------------------
+
+def confirm_page(request: Request, cycle_id: str, user: dict, status_code: int = 200, error: str | None = None):
+    view = _guard(lambda: capability.confirm_view(security.clean_form_text(cycle_id, 40), user))
+    return render(request, "capability/confirm.html", status_code=status_code, view=view, error=error,
+                  verdict=capability.verdict_text(view["readiness"]), notice=pop_flash(request))
+
+
+@router.get("/cap/cycles/{cycle_id}/confirm")
+def cap_confirm(request: Request, cycle_id: str, user: dict = Depends(auth.require_user)):
+    try:
+        return confirm_page(request, cycle_id, user)
+    except CapabilityError as exc:
+        raise HTTPException(_error_status(exc), str(exc)) from None
+
+
+@router.post("/cap/cycles/{cycle_id}/confirm")
+async def cap_confirm_post(request: Request, cycle_id: str, user: dict = Depends(auth.require_user)):
+    form = await request.form()
+    security.validate_csrf(request, form.get("csrf_token", ""))
+    try:
+        written = _guard(lambda: capability.confirm_scores(security.clean_form_text(cycle_id, 40), dict(form), user))
+    except CapabilityError as exc:
+        return confirm_page(request, cycle_id, user, status_code=_error_status(exc), error=str(exc))
+    flash(request, f"Saved {written} score(s).")
+    return RedirectResponse(f"/cap/cycles/{security.clean_form_text(cycle_id, 40)}/confirm", status_code=303)
+
+
+@router.post("/cap/cycles/{cycle_id}/second-score")
+async def cap_second_score(request: Request, cycle_id: str, user: dict = Depends(auth.require_role("manager", "leader", "hr"))):
+    form = await request.form()
+    security.validate_csrf(request, form.get("csrf_token", ""))
+    cycle_id = security.clean_form_text(cycle_id, 40)
+    try:
+        written = _guard(lambda: capability.second_score(cycle_id, security.clean_form_text(form.get("comp_id"), 4), dict(form), user))
+    except CapabilityError as exc:
+        flash(request, str(exc))
+        return RedirectResponse(f"/cap/cycles/{cycle_id}", status_code=303)
+    flash(request, f"Second score recorded ({written} skill(s)). It feeds assessor agreement only, never the verdict.")
+    return RedirectResponse(f"/cap/cycles/{cycle_id}", status_code=303)
+
+
+@router.post("/cap/cycles/{cycle_id}/decide")
+def cap_decide(request: Request, cycle_id: str, csrf_token: Annotated[str, Form()] = "", user: dict = Depends(auth.require_user)):
+    security.validate_csrf(request, csrf_token)
+    try:
+        readiness = _guard(lambda: capability.decide_cycle(security.clean_form_text(cycle_id, 40), user))
+    except CapabilityError as exc:
+        return confirm_page(request, cycle_id, user, status_code=_error_status(exc), error=str(exc))
+    flash(request, f"Decided: {capability.verdict_text(readiness)}. The verdict is frozen; blocking skills became development actions.")
+    return RedirectResponse(f"/cap/cycles/{security.clean_form_text(cycle_id, 40)}", status_code=303)
+
+
+# ---------------------------------------------------------------------------
+# Heatmap, metrics, framework
+# ---------------------------------------------------------------------------
+
+@router.get("/cap/heatmap")
+def cap_heatmap(request: Request, band: str = "", dept: str = "", user: dict = Depends(auth.require_role(*MANAGERS))):
+    band, dept = security.clean_form_text(band, 4), security.clean_form_text(dept, 40)
+    try:
+        if user["role"] == "manager":
+            data = capability.team_heatmap(user["id"], None, band or None)
+        elif user["role"] == "leader":
+            led = lifecycle_store.departments_led_by(user["id"])
+            chosen = dept if dept in led else (led[0] if len(led) == 1 and not dept else (dept or None))
+            if led and chosen not in led:
+                chosen = led[0]
+            data = capability.team_heatmap(None, chosen, band or None)
+        else:
+            data = capability.team_heatmap(None, dept or None, band or None)
+    except CapabilityError as exc:
+        raise HTTPException(_error_status(exc), str(exc)) from None
+    return render(request, "capability/heatmap.html", data=data, selected_band=band, selected_dept=dept,
+                  departments=lifecycle_store.list_departments() if user["role"] in ("leader", "hr", "admin") else [])
+
+
+@router.get("/cap/metrics")
+def cap_metrics(request: Request, dept: str = "", user: dict = Depends(auth.require_role("leader", "hr", "admin"))):
+    try:
+        metrics = capability.leader_metrics(security.clean_form_text(dept, 40) or None)
+    except CapabilityError as exc:
+        raise HTTPException(_error_status(exc), str(exc)) from None
+    return render(request, "capability/metrics.html", m=metrics, departments=lifecycle_store.list_departments(),
+                  selected_dept=security.clean_form_text(dept, 40))
+
+
+@router.get("/cap/framework")
+def cap_framework(request: Request, user: dict = Depends(auth.require_user)):
+    try:
+        fw = store.require_framework()
+    except CapabilityError as exc:
+        raise HTTPException(_error_status(exc), str(exc)) from None
+    return render(request, "capability/framework.html", fw=fw, comps=store.competencies(fw["framework_id"]),
+                  bands=store.bands(fw["framework_id"]), expectations=store.all_expectations(fw["framework_id"]))
+
+
+# ---------------------------------------------------------------------------
+# SME: capability Tier 1 items
+# ---------------------------------------------------------------------------
+
+def items_page(request: Request, status_code: int = 200, error: str | None = None):
+    fw = store.require_framework()
+    return render(request, "capability/items.html", status_code=status_code, error=error, notice=pop_flash(request),
+                  pending=store.cap_items(status="pending"), approved=store.cap_items(status="approved"),
+                  comps=store.competencies(fw["framework_id"]), bands=store.bands(fw["framework_id"]))
+
+
+@router.get("/cap/items")
+def cap_items(request: Request, user: dict = Depends(auth.require_role(*SME))):
+    try:
+        return items_page(request)
+    except CapabilityError as exc:
+        raise HTTPException(_error_status(exc), str(exc)) from None
+
+
+@router.post("/cap/items/generate")
+def cap_items_generate(request: Request, comp_skill: Annotated[str, Form()] = "", band_id: Annotated[str, Form()] = "",
+                       item_type: Annotated[str, Form()] = "mcq", n: Annotated[int, Form()] = 3,
+                       csrf_token: Annotated[str, Form()] = "", user: dict = Depends(auth.require_role(*SME))):
+    security.validate_csrf(request, csrf_token)
+    fw = store.require_framework()
+    comp_id, _, code = security.clean_form_text(comp_skill, 8).partition("/")
+    item_type = item_type if item_type in ("mcq", "sjt", "policy") else "mcq"
+    comp = next((c for c in store.competencies(fw["framework_id"]) if c["comp_id"] == comp_id), None)
+    skill = next((s for s in (comp or {}).get("skills", []) if s["skill_code"] == code), None)
+    band = store.band(fw["framework_id"], security.clean_form_text(band_id, 4))
+    if not comp or not skill or not band:
+        return items_page(request, status_code=400, error="Choose a competency skill and a band.")
+    if item_type == "policy" and comp_id != "C3":
+        return items_page(request, status_code=400, error="Policy items belong to C3 (the Responsible-AI gate).")
+    exp = store.expectations(fw["framework_id"], band["band_id"])[comp_id]
+    anchor = store.anchors(fw["framework_id"], comp_id).get(exp["expected_level"], {})
+    payload = {"comp": {"comp_id": comp_id, "name": comp["name"], "question": comp["question"],
+                        "skills": [{"skill_code": s["skill_code"], "kind": s["kind"], "name": s["name"]} for s in comp["skills"]]},
+               "skill": {"skill_code": code, "kind": skill["kind"], "name": skill["name"]},
+               "band": {"band_id": band["band_id"], "title": band["title"], "scope": band["scope"],
+                        "expected_level": exp["expected_level"], "depth": exp["depth"]},
+               "anchor": {"level": exp["expected_level"], **anchor}, "item_type": item_type, "n": max(1, min(5, int(n or 3)))}
+    try:
+        result = api_client.backend_cap_items(payload) or {}
+    except BackendAPIError:
+        return items_page(request, status_code=503, error="The AI item writer is unavailable right now. Try again shortly.")
+    items = [i for i in result.get("items") or [] if isinstance(i, dict) and i.get("stem") and len(i.get("options") or []) == 4]
+    ids = store.insert_cap_items(items, created_by=user["id"], status="pending", source="generated")
+    governance.record_audit(user["id"], user["role"], "cap_items_generated", "/cap/items/generate",
+                            details={"comp": comp_id, "skill": code, "type": item_type, "count": len(ids)})
+    flash(request, f"Agent 2 wrote {len(ids)} item(s). Review each below; nothing is used until an SME approves it.")
+    return RedirectResponse("/cap/items", status_code=303)
+
+
+@router.post("/cap/items/{question_id}/{decision}")
+def cap_item_decide(request: Request, question_id: str, decision: str, csrf_token: Annotated[str, Form()] = "",
+                    user: dict = Depends(auth.require_role(*SME))):
+    security.validate_csrf(request, csrf_token)
+    if decision not in ("approve", "reject"):
+        raise HTTPException(404, "Not found")
+    if not db.decide_bank_question(security.clean_form_text(question_id, 40), "approved" if decision == "approve" else "rejected",
+                                   user["id"]):
+        raise HTTPException(404, "Item not found or already decided")
+    governance.record_audit(user["id"], user["role"], f"cap_item_{decision}", f"/cap/items/{question_id}")
+    return RedirectResponse("/cap/items", status_code=303)

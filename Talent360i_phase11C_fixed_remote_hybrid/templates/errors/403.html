@@ -1,1 +1,12 @@
-{% extends 'base.html' %}{% block title %}Access Restricted{% endblock %}{% block content %}<div class="error-state"><span>⊘</span><p class="eyebrow">ACCESS RESTRICTED</p><h1>You don't have permission to access this section.</h1><p>Your current {{ current_user.role_label }} permissions do not include this area.</p><a class="button" href="{{ landing_path }}">Go to Dashboard</a></div>{% endblock %}
+{% extends 'base.html' %}{% block title %}Access Restricted{% endblock %}{% block content %}<div class="error-state"><span>⊘</span><p class="eyebrow">ACCESS RESTRICTED</p><h1>{{ message or "You don't have permission to access this section." }}</h1><p>Your current {{ current_user.role_label if current_user else '' }} permissions do not include this {{ 'action' if message else 'area' }}.</p>
+{% if switch_roles %}
+<p>You also hold another role that can do this. Switch, then repeat the action from the page it opens.</p>
+{% for value, label in switch_roles %}
+<form method="post" action="/account/role" style="display:inline-block;margin:4px">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="role" value="{{ value }}">
+  <input type="hidden" name="next" value="{{ back_path }}">
+  <button class="button primary" type="submit">Switch to {{ label }} and go back</button>
+</form>
+{% endfor %}
+{% endif %}
+<a class="button" href="{{ landing_path }}">Go to Dashboard</a></div>{% endblock %}

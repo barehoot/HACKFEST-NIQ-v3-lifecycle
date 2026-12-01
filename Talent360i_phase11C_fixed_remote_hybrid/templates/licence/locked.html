@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Talent 360i · Pilot locked</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='css/app.css') }}">
+  <style>
+    body { display: grid; place-items: center; min-height: 100vh; margin: 0; background: #0f172a; font-family: system-ui, "Segoe UI", sans-serif; }
+    .lock { background: #fff; border-radius: 14px; padding: 32px 36px; max-width: 460px; width: calc(100% - 40px); box-shadow: 0 20px 60px rgba(0,0,0,.35); }
+    .lock h1 { margin: 6px 0 10px; font-size: 1.5rem; }
+    .lock p { color: #334155; line-height: 1.5; }
+    .lock label { display: block; margin: 18px 0 6px; font-weight: 600; }
+    .lock input[type=password] { width: 100%; box-sizing: border-box; padding: 10px 12px; font-size: 1rem; border: 1px solid #cbd5e1; border-radius: 8px; }
+    .lock button { margin-top: 14px; width: 100%; padding: 11px; font-size: 1rem; border: 0; border-radius: 8px; background: #1d4ed8; color: #fff; cursor: pointer; }
+    .lock button[disabled] { background: #94a3b8; cursor: not-allowed; }
+    .err { background: #fee2e2; color: #991b1b; padding: 10px 12px; border-radius: 8px; margin-top: 12px; }
+    .eyebrow { letter-spacing: .12em; font-size: .75rem; color: #64748b; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <main class="lock" role="main">
+    <p class="eyebrow">TALENT 360i · PILOT</p>
+    <h1>The pilot period has ended</h1>
+    {% if state.reason == 'clock' %}
+    <p>The computer's date is earlier than the last time Talent 360i ran. Correct the date and time, or enter the unlock password.</p>
+    {% else %}
+    <p>This pilot copy ran for its {{ 'agreed' }} period and is now locked. Your data is safe on this laptop. Enter the unlock password from the pilot owner to continue for another three weeks.</p>
+    {% endif %}
+    <form method="post" action="/licence/unlock" autocomplete="off">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label for="pw">Unlock password</label>
+      <input id="pw" type="password" name="password" required {{ 'disabled' if blocked }} autofocus>
+      <button type="submit" {{ 'disabled' if blocked }}>Unlock</button>
+    </form>
+    {% if error %}<div class="err" role="alert">{{ error }}</div>{% endif %}
+  </main>
+</body>
+</html>

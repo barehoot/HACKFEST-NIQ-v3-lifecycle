@@ -30,7 +30,23 @@ NEW = "__new__"
 
 
 def _leaders() -> list[dict]:
-    return [u for u in db.list_users() if u["role"] == "leader"]
+    return db.users_with_role("leader")  # granted leaders too
+
+
+def _band_panel(grade: str | None) -> dict | None:
+    """The GDO band's 12 competency expectations, when the job profile's grade is a framework band."""
+    from services import capability_store  # lazy: optional panel
+
+    band = (grade or "").split("/")[-1].strip().upper()
+    try:
+        fw = capability_store.active_framework()
+        if not fw or not capability_store.band(fw["framework_id"], band):
+            return None
+        exp = capability_store.expectations(fw["framework_id"], band)
+        return {"band": capability_store.band(fw["framework_id"], band),
+                "rows": [{**c, **exp.get(c["comp_id"], {})} for c in capability_store.competencies(fw["framework_id"])]}
+    except Exception:  # noqa: BLE001 -- a missing framework never breaks the job profile page
+        return None
 
 
 def catalogue_page(request: Request, status_code: int = 200, error: str | None = None):
@@ -46,6 +62,7 @@ def detail_page(request: Request, role_id: str, status_code: int = 200, error: s
         raise HTTPException(404, "Job profile not found")
     return render(request, "org/job_profile_detail.html", status_code=status_code, d=detail, actions=job_profiles.ACTIONS,
                   directions=job_profiles.DIRECTIONS, readiness=job_profiles.readiness(role_id),
+                  band_panel=_band_panel(detail["role"].get("role_grade")),
                   suggestions=store.list_skill_suggestions(scope="role", role_id=role_id),
                   error=error or request.session.pop("flash_error", None), notice=pop_flash(request))
 

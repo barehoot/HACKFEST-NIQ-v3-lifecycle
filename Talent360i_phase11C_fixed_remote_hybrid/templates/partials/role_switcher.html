@@ -1,0 +1,11 @@
+{# Combined roles: "Acting as" switcher, hidden for single-role accounts. #}
+{% if current_user and current_user.roles and current_user.roles|length > 1 %}
+<form class="role-switcher" method="post" action="/account/role" title="Switch the role you are acting in">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label for="active-role">Acting as</label>
+  <select id="active-role" name="role" onchange="this.form.submit()">
+    {% for value, label in current_user.role_options %}<option value="{{ value }}" {{ 'selected' if value == current_user.role else '' }}>{{ label }}{{ ' (primary)' if value == current_user.primary_role else '' }}</option>{% endfor %}
+  </select>
+  <noscript><button class="button secondary" type="submit">Switch</button></noscript>
+</form>
+{% endif %}
