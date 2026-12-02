@@ -9,6 +9,7 @@
 
   document.addEventListener("DOMContentLoaded", () => {
     const sidebar = document.getElementById("sidebar");
+    if (!sidebar) return;  // exam mode: a proctored test page has no sidebar
     const pin = sidebar.querySelector(".sidebar-pin");
     const desktop = matchMedia("(min-width: 761px)");
     const tooltip = document.createElement("div");

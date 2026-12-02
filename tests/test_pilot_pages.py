@@ -53,7 +53,19 @@ def site(portal):  # noqa: F811
 REVIEWS = []
 
 
+def _bank(site, qid, skill):
+    site.db.insert_bank_questions([{"question_id": qid, "role_id": "AP_sa", "role_name": "P2P Senior Associate", "skill": skill,
+                                    "target_proficiency_level": 3, "is_critical": skill == "Skill A",
+                                    "question_text": f"{skill} question {qid}?", "option_a": "right", "option_b": "b",
+                                    "option_c": "c", "option_d": "d", "correct_option": "A", "difficulty": "Role Ready",
+                                    "ai_confidence": 0.9, "self_check": {}, "generation_attempts": 1}], "S-ONE")
+    assert site.db.decide_bank_question(qid, "approved", "S-ONE")
+
+
 def test_full_capability_cycle_through_the_pages(site):
+    # One assessment gauges the job skills too: Part A uses the SME-approved bank for the job profile.
+    _bank(site, "QB-PA1", "Skill A")
+    _bank(site, "QB-PB1", "Skill B")
     mgr = site.login("mgr.one")
     token = _token(mgr, "/cap/cycles")
     assert mgr.post("/cap/bands", data={"person": "E-C", "band_id": "B3", "csrf_token": token}).status_code == 303
@@ -67,7 +79,17 @@ def test_full_capability_cycle_through_the_pages(site):
     paper = emp.get(f"/cap/cycles/{cycle_id}/tier1")
     assert paper.status_code == 200
     assert 'class="ask360i"' not in paper.text and "ask360i.js" not in paper.text  # no assistant during the test
-    form = {"csrf_token": _token(emp, "/cap/my"), "pledge": "1", "integrity_away": "0", "integrity_paste": "0"}
+    # Exam mode: only the test on screen, proctored like the skill assessment.
+    assert 'id="sidebar"' not in paper.text and "exam-mode" in paper.text and "Assessment in progress" in paper.text
+    assert f'data-endpoint="/cap/integrity/{cycle_id}"' in paper.text and "proctor.js" in paper.text
+    assert "Part A · your job skills (2)" in paper.text
+    assert sorted(re.findall(r'name="s_(QB-P[AB]1)"', paper.text)) == ["QB-PA1"] * 4 + ["QB-PB1"] * 4
+    assert "right" in paper.text and 'value="A"' in paper.text and "correct_option" not in paper.text
+    csrf = _token(emp, "/cap/my")
+    beat = emp.post(f"/cap/integrity/{cycle_id}", json={"csrf_token": csrf, "stage": "tier1", "events": [{"kind": "rules_accepted"}]})
+    assert beat.status_code == 200 and beat.json()["strikes"] == 0
+    form = {"csrf_token": csrf, "pledge": "1", "integrity_away": "0", "integrity_paste": "0",
+            "s_QB-PA1": "A", "s_QB-PB1": "C"}  # Skill A right, Skill B wrong
     for qid in set(re.findall(r'name="q_([A-Z0-9-]+)"', paper.text)):
         form[f"q_{qid}"] = "B"  # every starter policy / SJT key is B
     # Part C: one communication and one coding task, picked for B3's expected C10 / C2 levels (L2).
@@ -81,15 +103,21 @@ def test_full_capability_cycle_through_the_pages(site):
     assert emp.post(f"/cap/cycles/{cycle_id}/tier1", data=form).status_code == 303
     assert sorted(kind for kind, _, _ in REVIEWS) == ["code", "written"]
     from services import capability_store as store
+    import json as _json
+    skills = {s["skill"]: s for s in _json.loads(store.get_cycle(cycle_id)["tier1_json"])["skills"]}
+    assert skills["Skill A"]["demonstrated"] and skills["Skill A"]["proposed_level"] == 3 and skills["Skill A"]["comp_id"] == "C4"
+    assert not skills["Skill B"]["demonstrated"] and skills["Skill B"]["proposed_level"] < 3
     work = {(r["comp_id"], r["skill_code"]): r for r in store.scores(cycle_id) if r["scored_by"] == "work_task"}
     assert work[("C10", "H1")]["score"] == 3 and work[("C2", "H2")]["score"] == 4  # B3: AUTOMATED, so 'auto'
     assert {r["source"] for r in work.values()} == {"auto"}
     card = emp.get(f"/cap/cycles/{cycle_id}")
     assert card.status_code == 200 and "Tier 2" in card.text
+    assert "Tier 2 · AI interview" in card.text and "Skill A" in card.text  # the four tiers and the job skills
     for comp in re.findall(rf'/cap/cycles/{cycle_id}/interview/(C\d+)', card.text):
         page = emp.get(f"/cap/cycles/{cycle_id}/interview/{comp}")
         if page.status_code != 200:
             continue
+        assert 'id="sidebar"' not in page.text and f'data-endpoint="/cap/integrity/{cycle_id}"' in page.text
         reply = emp.post(f"/cap/cycles/{cycle_id}/interview/{comp}",
                          data={"answer": "I held a release when the share trend jumped and I traced the cause to a mapping error.",
                                "csrf_token": _token(emp, "/cap/my")})
@@ -100,15 +128,22 @@ def test_full_capability_cycle_through_the_pages(site):
     lead = site.login("leader.one")
     confirm = lead.get(f"/cap/cycles/{cycle_id}/confirm")
     assert confirm.status_code == 200 and "Confirm scores" in confirm.text and "Work task" in confirm.text
+    assert "TIER 3 OF 4" in confirm.text and "Job skills" in confirm.text and "Assessment integrity" in confirm.text
     fields = {"csrf_token": _token(lead, "/cap/my")}
     for name in set(re.findall(r'name="(score_C\d+_(?:H1|H2|S1))"', confirm.text)):
         fields[name] = "3"
         fields[name.replace("score_", "reason_")] = "Seen in the interview and in real work records."
-    saved = lead.post(f"/cap/cycles/{cycle_id}/confirm", data=fields)
+    # Tier 3, job skills: a level different from the proposal needs a reason.
+    refused = lead.post(f"/cap/cycles/{cycle_id}/confirm", data={**fields, "skill_level_0": "4"})
+    assert refused.status_code == 400 and "Say why Skill A is L4" in refused.text
+    saved = lead.post(f"/cap/cycles/{cycle_id}/confirm", data={**fields, "skill_level_0": "3"})
     assert saved.status_code == 303, saved.text[:800]
     decided = lead.post(f"/cap/cycles/{cycle_id}/decide", data={"csrf_token": _token(lead, "/cap/my")})
     assert decided.status_code == 303, decided.text[:800]
     assert store.get_cycle(cycle_id)["status"] == "decided"
+    # Tier 4 wrote the job skills to the skill record: Skill A certified at L3, Skill B a confirmed gap.
+    assert [(c["skill"], c["level"]) for c in site.db.list_certifications(["E-C"])] == [("Skill A", 3)]
+    assert [c["skill"] for c in site.db.list_certifications(["E-C"], basis="assessed")] == ["Skill B"]
     final = emp.get(f"/cap/cycles/{cycle_id}").text
     assert "Ready for B3" in final or "Not yet" in final
     # The assessor can never confirm their own cycle; the subject can't open the confirm page.
@@ -118,6 +153,56 @@ def test_full_capability_cycle_through_the_pages(site):
     assert "My Skills &amp; Capabilities" in skills and "Capabilities by pillar" in skills
     assert re.search(r"C10 Communication &amp; Influence</span>\s*<span class=\"badge [a-z]+\">\d/5", skills)
     assert "Skills &amp; capabilities" in skills and ">Capability<svg" not in skills.replace("\n", "").replace(" ", "")
+
+
+def test_capability_tiers_are_proctored_with_the_same_strike_rules(site, monkeypatch):
+    """Tier 1 and the Tier 2 interview use the skill assessment's proctoring: strikes, the limit ends
+    the stage, and a high-risk record holds the decision unless the assessor overrides it in writing."""
+    from services import capability_store as store
+    from services import integrity
+    monkeypatch.setattr(integrity, "EPISODE_SECONDS", 0)
+    mgr = site.login("mgr.one")
+    token = _token(mgr, "/cap/cycles")
+    assert mgr.post("/cap/bands", data={"person": "E-B", "band_id": "B3", "csrf_token": token}).status_code == 303
+    started = mgr.post("/cap/cycles", data={"person_id": "E-B", "target_band": "", "assessor_id": "L-ONE", "csrf_token": token})
+    cycle_id = started.headers["location"].rsplit("/", 1)[-1]
+    emp = site.login("emp.b")
+    assert emp.get(f"/cap/cycles/{cycle_id}/tier1").status_code == 200
+    csrf = _token(emp, "/cap/my")
+    url = f"/cap/integrity/{cycle_id}"
+    assert emp.post(url, json={"csrf_token": csrf, "stage": "interview", "events": [{"kind": "focus_lost", "seconds": 9}]}
+                    ).json() == {"ignored": True}  # not the open stage
+    assert emp.post(url, json={"csrf_token": csrf, "stage": "nope", "events": []}).status_code == 400
+    assert site.login("emp.c").post(url, json={"csrf_token": csrf, "stage": "tier1", "events": []}).status_code in (400, 403)
+    first = emp.post(url, json={"csrf_token": csrf, "stage": "tier1", "events": [{"kind": "focus_lost", "seconds": 9}]}).json()
+    assert first["strikes"] == 1 and first["warning"] and not first["limit"]
+    emp.post(url, json={"csrf_token": csrf, "stage": "tier1", "events": [{"kind": "fullscreen_exit"}]})
+    last = emp.post(url, json={"csrf_token": csrf, "stage": "tier1", "events": [{"kind": "multi_screen"}]}).json()
+    assert last["limit"] and last["action"] == "submit_mcq"
+    # The page closed before it could submit: opening Tier 1 again submits it as it stands.
+    reopened = emp.get(f"/cap/cycles/{cycle_id}/tier1")
+    assert reopened.status_code == 303 and store.get_cycle(cycle_id)["status"] == "tier2"
+    assert integrity.summary(cycle_id)["risk"] == "high"
+    # The interview is locked too: it closes and moves on to the assessor.
+    comp = next(iter(store.interviews(cycle_id)))
+    assert emp.get(f"/cap/cycles/{cycle_id}/interview/{comp}").status_code == 303
+    assert store.get_cycle(cycle_id)["status"] == "confirming"
+    lead = site.login("leader.one")
+    page = lead.get(f"/cap/cycles/{cycle_id}/confirm").text
+    assert "High risk" in page and "Override reason" in page
+    fields = {"csrf_token": _token(lead, "/cap/my")}
+    for name in set(re.findall(r'name="(score_C\d+_(?:H1|H2|S1))"', page)):
+        fields[name], fields[name.replace("score_", "reason_")] = "3", "Scored from the assessor's own live check."
+    assert lead.post(f"/cap/cycles/{cycle_id}/confirm", data=fields).status_code == 303
+    short = lead.post(f"/cap/cycles/{cycle_id}/decide", data={"csrf_token": fields["csrf_token"], "override": "fine"})
+    assert short.status_code == 400 and "at least 30 characters" in short.text
+    assert lead.post(f"/cap/cycles/{cycle_id}/decide", data={"csrf_token": fields["csrf_token"]}).status_code == 303
+    import json as _json
+    verdict = _json.loads(store.get_cycle(cycle_id)["verdict_json"])
+    assert verdict["integrity_hold"] and verdict["ready"] is False and verdict["integrity"]["risk"] == "high"
+    # A new cycle waits for the cool-off.
+    again = mgr.post("/cap/cycles", data={"person_id": "E-B", "target_band": "", "assessor_id": "L-ONE", "csrf_token": token})
+    assert again.status_code == 400 and "opens on" in again.text
 
 
 @pytest.mark.parametrize("username, paths", [

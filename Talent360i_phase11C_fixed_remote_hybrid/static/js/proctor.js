@@ -177,8 +177,10 @@
     active = false;
     try { sessionStorage.setItem(navKey, '1'); } catch (e) { /* storage blocked: a reload then reads as a reopen */ }
   }
+  // The skill assessment's pages and the capability assessment's Tier 1 test and Tier 2 interview.
   const proctoredForm = (form) => form instanceof HTMLFormElement
-    && /^\/employee\/(assessment|evidence)\//.test(new URL(form.action, window.location.href).pathname);
+    && /^\/(employee\/(assessment|evidence)\/|cap\/cycles\/[^/]+\/(tier1|interview)(\/|$))/
+      .test(new URL(form.action, window.location.href).pathname);
   // form.submit() fires no submit event: route those through the same path, so a script that
   // submits directly (or an old cached copy of one) can't read as leaving the page.
   const nativeSubmit = HTMLFormElement.prototype.submit;
@@ -195,7 +197,7 @@
     if (!proctoredForm(form) || e.defaultPrevented) return;
     if (!active) { markLeaving(); return; }  // not started, or ended: an ordinary page load
     e.preventDefault();
-    softSubmit(form);
+    softSubmit(form, e.submitter);
   });
   if (!HTMLFormElement.prototype.requestSubmit) $('confirm-submit')?.addEventListener('click', markLeaving, true);
   window.addEventListener('beforeunload', (e) => {
@@ -222,9 +224,12 @@
     if (pausedFor === 'screen') return;
     if (cfg.fullscreen && !isFull()) pause('fullscreen'); else show(null);
   }
-  function softSubmit(form) {
+  function softSubmit(form, submitter) {
     beginLoading(form.dataset.busyLabel || 'Loading the next step…');
-    fetch(form.action, { method: 'POST', body: new FormData(form), credentials: 'same-origin', redirect: 'follow' })
+    const body = new FormData(form);
+    // The clicked button's own value (e.g. "finish this competency") isn't in FormData(form).
+    if (submitter && submitter.name && !body.has(submitter.name)) body.append(submitter.name, submitter.value);
+    fetch(form.action, { method: 'POST', body, credentials: 'same-origin', redirect: 'follow' })
       .then((r) => r.text().then((html) => arrive(r, html)))
       .catch(() => { markLeaving(); form.submit(); });  // the network failed: an ordinary submit instead
   }
@@ -341,6 +346,8 @@
       ? 'You left this page earlier; that was recorded. Continue when you’re ready.'
       : cfg.stage === 'simulation' && !cfg.stageSeen
         ? 'Next: the workplace simulation. The same rules apply. Continue when you’re ready.'
+      : cfg.stage === 'interview' && !cfg.stageSeen
+        ? 'Next: Tier 2, the interview. The same rules apply. Continue when you’re ready.'
         : 'Full screen pauses while the page loads your next step. Continue when you’re ready.';
     $('proctor-resume').addEventListener('click', () => {
       enterFull().then(() => {

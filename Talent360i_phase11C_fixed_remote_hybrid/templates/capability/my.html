@@ -1,12 +1,12 @@
-{% extends 'base.html' %}{% block title %}My Capability Assessments{% endblock %}{% block breadcrumb %}Skills & capabilities / My assessments{% endblock %}
+{% extends 'base.html' %}{% block title %}My Assessments{% endblock %}{% block breadcrumb %}Assessments / Mine{% endblock %}
 {% block content %}
-<div class="page-heading"><div><p class="eyebrow">SKILLS &amp; CAPABILITIES</p><h1>My capability assessments</h1>
-  <p>Your skills are assessed through the 12 competencies, scored 1-3-5 against your grade's expected level. You're <b>ready for a grade</b> when every DEEP skill scores 3+, no other skill scores 1, and the C3 Responsible-AI gate is passed.{% if band %} Your grade: <b>{{ band }}</b>.{% endif %}</p></div>
+<div class="page-heading"><div><p class="eyebrow">SKILLS &amp; CAPABILITY ASSESSMENT</p><h1>My assessments</h1>
+  <p>One proctored assessment gauges your job skills and the 12 competencies together, in four tiers: <b>1</b> online test (job-skill questions, capability questions, the C3 gate, a data pack, work tasks) · <b>2</b> AI interview · <b>3</b> assessor check · <b>4</b> decision. Capabilities are scored 1-3-5 against your grade's expected level; you're <b>ready for a grade</b> when every DEEP skill scores 3+, no other skill scores 1, and the C3 Responsible-AI gate is passed.{% if band %} Your grade: <b>{{ band }}</b>.{% endif %}{% if current_user.role == 'employee' %} <a class="text-link" href="/employee/assessments">Earlier skill tests</a>{% endif %}</p></div>
   <a class="btn-ghost" href="{{ '/employee/skills' if current_user.role == 'employee' else '/cap/framework' }}">{{ 'My skills & capabilities →' if current_user.role == 'employee' else 'The framework & grades →' }}</a></div>
 {% if notice %}<div class="flash ok" role="status">{{ notice }}</div>{% endif %}
 
 <section class="lc-section lc-card">
-  <div class="lc-card-head"><div><h2>My assessments</h2><p>Sit Tier 1, then the Tier 2 interview. An assessor confirms every DEEP and AI INTERVIEW score.</p></div></div>
+  <div class="lc-card-head"><div><h2>My assessments</h2><p>Sit Tier 1, then the Tier 2 interview (both proctored: full screen, one display, no copy or paste). Your assessor confirms the scores and your job-skill levels in Tier 3, then decides.</p></div></div>
   {% if mine %}
   <div class="table-wrap"><table><thead><tr><th>Cycle</th><th>Band</th><th>Purpose</th><th>Stage</th><th>Assessor</th><th></th></tr></thead><tbody>
   {% for c in mine %}<tr><td>{{ c.cap_cycle_id }}<br><small>{{ c.created_at[:10] }}</small></td><td>{{ c.current_band }} → <b>{{ c.target_band }}</b></td>

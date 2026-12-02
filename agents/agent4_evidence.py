@@ -725,8 +725,9 @@ def _normalise_interview(comp, band, anchors, transcript):
     for turn in (transcript or [])[: 2 * MAX_PROBES + 2]:
         if isinstance(turn, dict) and turn.get("role") in ("agent", "candidate") and isinstance(turn.get("text"), str):
             turns.append({"role": turn["role"], "text": security.sanitize_prompt_text(turn["text"], security.MAX_ANSWER_CHARS)})
+    job_skills = [_iv_clean(s, 120) for s in (comp.get("job_skills") or [])[:12] if isinstance(s, str) and s.strip()]
     return {"comp_id": _iv_clean(comp.get("comp_id"), 4), "name": _iv_clean(comp.get("name"), 120),
-            "question": _iv_clean(comp.get("question"), 200), "skills": skills,
+            "question": _iv_clean(comp.get("question"), 200), "skills": skills, "job_skills": job_skills,
             "band_id": _iv_clean(band.get("band_id"), 4), "title": _iv_clean(band.get("title"), 80),
             "scope": _iv_clean(band.get("scope"), 200), "expected": expected, "anchors": clean_anchors, "transcript": turns}
 
@@ -788,6 +789,8 @@ def interview_turn(comp, band, anchors, transcript, probes_left):
     prompt = f"""Competency: {p['comp_id']} {p['name']} -- "{p['question']}"
 Band: {p['band_id']} {p['title']} (scope: {p['scope']}); expected level L{p['expected']}.
 Skills assessed: {"; ".join(f"{s['skill_code']} ({s['kind']}) {s['name']}" for s in p['skills'])}
+{("The person's own job skills in this competency (set the question in a realistic workplace scenario from this "
+  "work, so the answer shows both the job skill and the competency): " + "; ".join(p['job_skills'])) if p.get('job_skills') else ""}
 
 Behaviour anchors (never reveal them):
 {_iv_anchor_block(p)}

@@ -13,7 +13,7 @@ from services.backend_api import BackendAPIError, backend_api
 PAGES = {
     "employee": {
         "/employee/dashboard": ("My Dashboard", "What should I do next?"),
-        "/employee/assessments": ("Assessments", "Explain my assessment status"),
+        "/cap/my": ("My Assessments", "Explain my assessment status"),
         "/employee/skills": ("My Skills & Capabilities", "Where are my skill gaps and strengths?"),
         "/employee/learning": ("My Training Plan", "What training is recommended for me?"),
         "/employee/career": ("Career & Mobility", "How can I prepare for my next role?"),
@@ -57,10 +57,10 @@ PAGES = {
 }
 
 # Pages Ask 360i may open for each role (a trusted allow-list; the model can only pick from it).
-_COMMON = {"/notifications": "Notifications", "/cap/framework": "Capability Framework", "/cap/my": "My Capability Assessments"}
+_COMMON = {"/notifications": "Notifications", "/cap/framework": "Capability Framework", "/cap/my": "My Assessments"}
 NAV = {
     "employee": {"/employee/dashboard": "Dashboard", "/employee/skills": "My Skills & Capabilities",
-                 "/employee/assessments": "Skill Assessments", "/employee/calendar": "My Calendar",
+                 "/employee/calendar": "My Calendar",
                  "/employee/learning": "My Training Plan",
                  "/employee/career": "Career & Mobility", "/employee/performance": "My Performance"},
     "sme": {"/sme/dashboard": "Dashboard", "/sme/generate": "AI Generation", "/sme/bank": "Question Bank",

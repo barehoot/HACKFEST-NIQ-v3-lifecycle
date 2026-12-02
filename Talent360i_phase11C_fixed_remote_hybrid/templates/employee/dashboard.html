@@ -8,7 +8,8 @@
     <p class="eyebrow">MY TALENT PROFILE</p>
     <h1 id="employee-welcome-title">Welcome back, {{ current_user.name }}</h1>
     <p>
-      {% if not cycle %}Upload your resume to start your assessment journey.
+      {% if assessment and assessment.tier < 4 %}Your skills &amp; capability assessment is open: Tier {{ assessment.tier }} of 4.
+      {% elif not cycle %}Your skills and capabilities are gauged together in one assessment, started by your manager or HR.
       {% elif cycle.status == 'pending_sme_setup' %}Your resume is in — an SME is setting up your assessment.
       {% elif cycle.status in ('resume_uploaded', 'pending_sme_approval') %}Your resume is in — an SME is reviewing the generated questions.
       {% elif cycle.status == 'ready_for_assessment' %}Your questions have been approved. You're ready to take the assessment.
@@ -26,27 +27,27 @@
 {% elif auto_submitted %}<div class="flash warn" role="status" style="margin:16px 0">Your assessment was submitted automatically because the integrity strike limit was reached. Your manager will review it with the record of what happened.</div>{% endif %}
 {% if cool_off %}<div class="flash warn" role="status" style="margin:16px 0"><b>Assessment-integrity cool-off.</b> Your last assessment was sent back because its integrity record showed repeated breaches (leaving the page, exiting full screen or a second display). A new attempt opens on {{ cool_off.isoformat() }}.</div>{% endif %}
 
-{% macro resume_upload() %}
-<section class="neo-card employee-assessment">
-  <div class="card-label-row"><span>{{ 'UPLOAD YOUR RESUME' if not cycle else 'START A NEW ASSESSMENT' }}</span><span class="status-dot">● {{ api_mode|upper }}</span></div>
-  <form method="post" enctype="multipart/form-data" action="/employee/dashboard/upload">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label for="resume"><strong>Resume / CV</strong></label>
-    <input id="resume" name="resume" type="file" accept=".pdf,.docx,.txt" required class="employee-resume-input">
-    <p class="muted-copy" >We match your resume to a role. An SME then sets up your assessment — which skills, how many questions and at what proficiency level.</p>
-    <button class="button employee-dashboard-action" type="submit">Upload resume <span>↗</span></button>
-  </form>
-</section>
-{% endmacro %}
-
 <div class="employee-assessment-grid">
-{% if not cycle and can_upload %}
-{{ resume_upload() }}
-{% elif not cycle %}
+{# The one assessment: job skills and capabilities together, four tiers, proctored. #}
+{% if assessment %}{% set ac = assessment.cycle %}
 <section class="neo-card employee-assessment">
-  <h2>Baseline assessment</h2>
-  <p>Your next assessment will appear here when it is available.</p>
+  <div class="card-label-row"><span>SKILLS &amp; CAPABILITY ASSESSMENT · {{ ac.current_band }} → {{ ac.target_band }}</span>
+    <span class="{{ 'employee-ready' if ac.status in ('tier1', 'tier2') else 'status-dot' }}">{{ 'Ready' if ac.status in ('tier1', 'tier2') else ('● With your assessor' if ac.status == 'confirming' else '● Decided') }}</span></div>
+  <div class="employee-assessment-icon">{{ icon("clipboard") }}</div>
+  <h2>{{ {1: 'Tier 1 · online test', 2: 'Tier 2 · AI interview', 3: 'Tier 3 · assessor check', 4: 'Result'}[assessment.tier] }}</h2>
+  <p>{% if ac.status == 'tier1' %}Job-skill questions for your role, capability questions with the C3 Responsible-AI gate, a data pack and two work tasks. Proctored: full screen, one display, no copy or paste.
+     {% elif ac.status == 'tier2' %}Short interviews with workplace scenarios from your own job skills, one per competency. Proctored like Tier 1.
+     {% elif ac.status == 'confirming' %}Your assessor is checking your scores and job-skill levels.
+     {% else %}{{ assessment.verdict }}{% endif %}</p>
+  <a class="button employee-dashboard-action" href="{{ '/cap/cycles/' ~ ac.cap_cycle_id ~ ('/tier1' if ac.status == 'tier1' else '') }}">{{ 'Start Tier 1' if ac.status == 'tier1' else 'Open' }} <span>↗</span></a>
 </section>
+{% endif %}
+{% if not cycle %}{% if not assessment %}
+<section class="neo-card employee-assessment">
+  <h2>Skills &amp; capability assessment</h2>
+  <p>One assessment gauges your job skills and the capability framework together. It appears here when your manager or HR starts it.</p>
+</section>
+{% endif %}
 
 {% elif cycle.status == 'pending_sme_setup' %}
 <section class="neo-card employee-assessment">
@@ -143,6 +144,5 @@
   </div>
 </section>
 
-{% if cycle and can_upload %}{{ resume_upload() }}{% endif %}
 </div>
 {% endblock %}

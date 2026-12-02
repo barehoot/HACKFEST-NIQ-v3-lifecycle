@@ -1011,6 +1011,8 @@ class CapComp(BaseModel):
     name: str = Field(max_length=120)
     question: str | None = Field(default=None, max_length=200)
     skills: list[CapSkillRef] = Field(default_factory=list, max_length=3)
+    # The person's job-profile skills placed in this competency (the interview's workplace scenarios).
+    job_skills: list[Annotated[str, Field(max_length=120)]] = Field(default_factory=list, max_length=12)
 
 
 class CapBand(BaseModel):

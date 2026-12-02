@@ -265,6 +265,18 @@ def test_interview_draft_quote_must_be_verbatim(cap, monkeypatch):  # CAP-17
     assert result["generated_by"] == "agent" and result["skills"][0]["quote"] == "traced it to a mapping error"
 
 
+def test_interview_scenarios_use_the_persons_job_skills(cap, monkeypatch):
+    """Tier 2 grounds the question in the person's own job skills placed in that competency."""
+    a4 = _a4()
+    prompts = []
+    monkeypatch.setattr(a4, "call_llm_json", lambda system, user, **k: prompts.append(user) or
+                        {"question": "Walk me through a three-way match exception you resolved.", "done": False})
+    comp = {**IV_ARGS[0], "job_skills": ["3-Way Match & Exception Handling", "<b>x</b>" * 200]}
+    assert a4._normalise_interview(comp, *IV_ARGS[1:3], [])["job_skills"][0] == "3-Way Match & Exception Handling"
+    a4.interview_turn(comp, IV_ARGS[1], IV_ARGS[2], [], 3)
+    assert "own job skills" in prompts[-1] and "3-Way Match & Exception Handling" in prompts[-1]
+
+
 def test_interview_falls_back_to_assessor(cap, monkeypatch):  # CAP-18
     a4 = _a4()
     monkeypatch.setattr(a4, "call_llm_json", lambda *a, **k: _draft("never said this at all"))

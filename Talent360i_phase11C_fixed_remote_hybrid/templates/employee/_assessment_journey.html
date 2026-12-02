@@ -27,10 +27,20 @@
   {% endif %}
 {% endif %}
 
+{# The one assessment (job skills + capabilities): four tiers. The old three-step journey shows only for an
+   attempt of the retired separate skill assessment that is still under way. #}
+{% set legacy_open = cycle and status not in ('manager_approved', 'manager_rejected') %}
+{% set tier = assessment.tier if assessment else 0 %}
+{% set decided = assessment and assessment.cycle.status == 'decided' %}
+{% set tiers = [] %}
+{% for n, label in [(1, 'Tier 1 · Online test'), (2, 'Tier 2 · AI interview'), (3, 'Tier 3 · Assessor check'), (4, 'Tier 4 · Decision')] %}
+  {% set state = 'done' if (decided or n < tier) else ('current' if n == tier else 'pending') %}
+  {% set _ = tiers.append((label, ({'done': 'Done', 'current': 'In progress', 'pending': 'Not started'}[state] if not (decided and n == 4) else (assessment.verdict or 'Decided'), state))) %}
+{% endfor %}
 <section class="neo-card employee-journey" aria-labelledby="employee-journey-title">
-  <h2 id="employee-journey-title">Assessment Journey</h2>
+  <h2 id="employee-journey-title">{{ 'Assessment Journey' if legacy_open and not assessment else 'Skills & Capability Assessment' }}</h2>
   <ol class="employee-journey-steps">
-    {% for label, step in [(assessment_title, baseline), ('Skill Evaluation', evaluation), ('Training Plan', training)] %}
+    {% for label, step in ([(assessment_title, baseline), ('Skill Evaluation', evaluation), ('Training Plan', training)] if legacy_open and not assessment else tiers) %}
     <li class="journey-{{ step[1] }}">
       <span class="employee-step-marker" aria-hidden="true">
         {% if step[1] == 'done' %}{{ icon('check') }}{% else %}{{ loop.index }}{% endif %}

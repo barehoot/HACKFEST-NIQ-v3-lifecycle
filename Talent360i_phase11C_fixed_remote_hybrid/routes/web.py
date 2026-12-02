@@ -24,6 +24,7 @@ templates.env.filters["query"] = lambda params: urlencode({k: v for k, v in para
 templates.env.filters["comp_of"] = capability_taxonomy.comp_of
 templates.env.filters["pillar_of"] = capability_taxonomy.pillar_of
 templates.env.filters["cap_group"] = capability_taxonomy.group
+templates.env.filters["cap_label"] = capability_taxonomy.label  # "C4" -> "C4 Product & End-to-End Systems Knowledge"
 
 
 def _assistant_hidden(path: str) -> bool:

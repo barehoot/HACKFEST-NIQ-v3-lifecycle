@@ -168,6 +168,12 @@ body.talent-app.finance-theme {
 .finance-nav a.active .sidebar-link-label { background: none; }
 .finance-sidebar-bottom { flex: none; padding-top: 7px; }
 .finance-user .logout-button { display: grid; place-items: center; padding: 5px; color: #d3e2f5; }
+/* Exam mode: a proctored test page shows the test only (no sidebar, menus, search, notifications). */
+body.exam-mode .finance-main { margin-left: 0 !important; width: 100% !important; max-width: none !important; padding-left: 0 !important; }
+body.exam-mode .finance-page { max-width: 1180px; margin-inline: auto; }
+.exam-topbar .exam-brand { display: inline-flex; align-items: center; margin-right: 12px; }
+.exam-topbar .exam-brand .brand-logo-icon { width: 30px; }
+.exam-topbar .exam-pill { background: #fff4e5; color: #8a4b00; border-color: #f3d19c; }
 .finance-user .profile-link { display: block; margin-top: 3px; color: #9fc6f2; font-size: 11px; text-decoration: underline; text-underline-offset: 2px; }
 .finance-user .profile-link:hover { color: #fff; }
 .sidebar-tooltip {

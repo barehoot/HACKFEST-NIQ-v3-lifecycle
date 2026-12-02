@@ -925,6 +925,19 @@ def decide_bank_question(question_id: str, decision: str, reviewer_id: str) -> b
         conn.close()
 
 
+def mark_bank_questions_used(question_ids: list[str]) -> None:
+    """Counts a use of each bank question (the capability assessment's Part A reads them in place)."""
+    if not question_ids:
+        return
+    conn = _bank_conn()
+    try:
+        conn.executemany("UPDATE bank_questions SET times_used = times_used + 1, last_used_at = ? WHERE question_id = ?",
+                         [(_now(), qid) for qid in question_ids])
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def attach_bank_questions(cycle_id: str, bank_rows: list[dict], deployed_by: str | None) -> list[str]:
     """Deploys approved bank questions into a cycle as already-approved copies,
     keeping the original SME approval and a link back to the bank question."""

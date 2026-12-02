@@ -179,6 +179,8 @@ def verdict_text(r: Readiness | dict) -> str:
     band = data["band_id"]
     if data["ready"]:
         return f"Ready for {band}"
+    if data.get("integrity_hold"):
+        return "Not yet: held for a high-risk assessment-integrity record (a retake opens after the cool-off)"
     if data["gate_passed"] is False:
         return f"Not yet: the C3 Responsible AI gate was not passed (it can't be offset)"
     blocking = data["blocking"]
@@ -275,9 +277,10 @@ def _seeded_covers(band_id: str, framework_id: str) -> set[tuple[str, str]]:
     return covers
 
 
-def build_paper(cycle_id: str, framework_id: str, band_id: str) -> dict:
-    """Tier 1 paper for the target band: knowledge / SJT items per (competency, skill), the C3
-    policy + SJT set, and one seeded-error pack. Only SME-approved items are used."""
+def build_paper(cycle_id: str, framework_id: str, band_id: str, user_id: str | None = None) -> dict:
+    """Tier 1 paper for the target band: the person's job-skill questions (SME-approved bank, per job
+    profile), knowledge / SJT items per (competency, skill), the C3 policy + SJT set, one seeded-error
+    pack and the work tasks. Only SME-approved items are used."""
     expect = store.expectations(framework_id, band_id)
     items = store.cap_items(status="approved")
     rng = random.Random(cycle_id)
@@ -307,8 +310,95 @@ def build_paper(cycle_id: str, framework_id: str, band_id: str) -> dict:
     seeded_mod = agent_modules.seeded_error()
     rows, key = seeded_mod.build_pack(band_id, _seed_for(cycle_id))
     pack_id = store.save_pack(band_id=band_id, seed=_seed_for(cycle_id), rows=rows, key=key)
+    role, skill_items, job_skills = pick_skill_items(user_id) if user_id else (None, [], [])
     return {"items": chosen, "pack_id": pack_id, "needs_items": needs, "seeded_covers": sorted(map(list, seeded)),
-            "tasks": pick_work_tasks(cycle_id, framework_id, band_id)}
+            "tasks": pick_work_tasks(cycle_id, framework_id, band_id),
+            "role": role, "skill_items": skill_items, "job_skills": job_skills}
+
+
+# ---------------------------------------------------------------------------
+# Job skills inside the capability assessment. One assessment gauges both: Tier 1 Part A asks the
+# person's job-profile skill questions (SME-approved bank), each skill sitting in its pillar and
+# competency; Tier 2 grounds the interview in those skills; Tier 3 the assessor confirms each skill's
+# level; Tier 4 the decision writes them to the skill record (TNI).
+# ---------------------------------------------------------------------------
+
+SKILL_ITEMS = 10  # job-skill questions per Tier 1
+
+
+def _seen_skill_items(user_id: str) -> set[str]:
+    seen = set()
+    for cyc in store.list_cycles(user_ids=[user_id], limit=200):
+        seen |= {i["bank_question_id"] for i in (_paper(cyc).get("skill_items") or [])}
+    try:
+        seen |= db.seen_bank_questions(user_id)
+    except Exception:  # noqa: BLE001 -- no legacy assessment tables: nothing seen there
+        pass
+    return seen
+
+
+def pick_skill_items(user_id: str) -> tuple[dict | None, list[dict], list[dict]]:
+    """(job profile, the Part A questions, every job skill with its competency). Unassessed skills first,
+    one question per skill before any gets a second, fresh questions before ones seen before."""
+    from services import capability_taxonomy, question_bank, tni
+
+    try:
+        role = tni.current_role(user_id)
+        plan = tni.employee_tni(user_id)
+    except Exception:  # noqa: BLE001 -- a person with no job profile: capability items only
+        return None, [], []
+    if not role:
+        return None, [], []
+    skills = plan["skills"] if plan and plan.get("role_id") == role["role_id"] else []
+    job_skills = [{"skill": s["skill"], "comp_id": capability_taxonomy.comp_of(capability_taxonomy.normalise(s.get("capability"), s["skill"])),
+                   "target": s.get("target"), "current": s.get("current") if s.get("assessed") else None,
+                   "is_critical": bool(s.get("is_critical"))} for s in skills]
+    focus = [s["skill"] for s in skills if not s.get("assessed")]
+    selection = question_bank.select_questions(role["role_id"], SKILL_ITEMS, None, focus, avoid=_seen_skill_items(user_id))
+    items = [{"bank_question_id": q["question_id"], "skill": q["skill"], "target_level": int(q["target_level"] or 3),
+              "is_critical": bool(q["is_critical"])} for q in selection["selected"]]
+    db.mark_bank_questions_used([i["bank_question_id"] for i in items])
+    return {"role_id": role["role_id"], "role_name": role["role_name"]}, items, job_skills
+
+
+def score_job_skills(cycle: dict, paper: dict, answers: dict[str, str], risk: str | None) -> list[dict]:
+    """Part A, per skill: % correct (medium integrity risk: points off, as in the skill assessment), the
+    level the questions tested, whether it was demonstrated and the level proposed for the assessor."""
+    from services import capability_taxonomy, integrity, progression, tni
+
+    bank = {i["bank_question_id"]: db.get_bank_question(i["bank_question_id"]) for i in paper.get("skill_items") or []}
+    per_skill: dict[str, dict] = {}
+    for item in paper.get("skill_items") or []:
+        question = bank.get(item["bank_question_id"])
+        if not question:
+            continue
+        row = per_skill.setdefault(item["skill"], {"correct": 0, "total": 0, "tested": 0, "critical": False})
+        row["total"] += 1
+        row["tested"] = max(row["tested"], item["target_level"])
+        row["critical"] = row["critical"] or item["is_critical"]
+        given = (answers.get(item["bank_question_id"]) or "").strip().upper()[:1]
+        row["correct"] += int(bool(given) and given == (question.get("correct_option") or "").strip().upper()[:1])
+    try:
+        plan = tni.employee_tni(cycle["user_id"]) or {"skills": []}
+    except Exception:  # noqa: BLE001
+        plan = {"skills": []}
+    mine = {s["skill"].strip().lower(): s for s in plan["skills"]}
+    points = integrity.MEDIUM_MCQ_PENALTY if risk == "medium" else 0
+    out = []
+    for skill, row in per_skill.items():
+        pct = round(100 * row["correct"] / row["total"], 1)
+        judged = max(pct - points, 0)
+        demonstrated = judged >= progression.PASS_PCT and risk != "high"
+        tested = max(row["tested"], 1)
+        known = mine.get(skill.strip().lower())
+        out.append({"skill": skill, "comp_id": capability_taxonomy.comp_of(capability_taxonomy.normalise(
+                        (known or {}).get("capability"), skill)),
+                    "correct": row["correct"], "total": row["total"], "pct": pct, "judged": judged if points else None,
+                    "tested_level": tested, "demonstrated": demonstrated, "is_critical": row["critical"],
+                    "proposed_level": tested if demonstrated else progression._shown_level(tested, judged, None),
+                    "previous_level": known["current"] if known and known.get("assessed") else None,
+                    "target_level": (known or {}).get("target")})
+    return sorted(out, key=lambda r: (r["comp_id"] or "", r["skill"]))
 
 
 # ---------------------------------------------------------------------------
@@ -452,10 +542,15 @@ def start_cycle(*, user_id: str, target_band: str | None, assessor_id: str | Non
     open_cycles = store.list_cycles(user_ids=[user_id], statuses=("tier1", "tier2", "confirming"))
     if open_cycles:
         raise CapabilityError("CAP_OPEN_CYCLE", f"{person['full_name']} already has an open cycle ({open_cycles[0]['cap_cycle_id']}).")
+    from services import integrity
+    opens = integrity.cap_cool_off_until(user_id, store.list_cycles(user_ids=[user_id], limit=50))
+    if opens:
+        raise CapabilityError("CAP_COOL_OFF", f"{person['full_name']}'s last assessment had a high-risk integrity record. "
+                                              f"A new one opens on {opens.isoformat()}.")
     cycle_id = store.insert_cycle(user_id=user_id, framework_id=fw["framework_id"], current_band=current, target_band=target,
                                   purpose=purpose, assessor_id=assessor_id, created_by=user["id"])
     try:
-        paper = build_paper(cycle_id, fw["framework_id"], target)
+        paper = build_paper(cycle_id, fw["framework_id"], target, user_id=user_id)
     except CapabilityError:
         store.update_cycle(cycle_id, status="cancelled", cancel_reason="No C3 gate items were available at start.")
         raise
@@ -517,8 +612,17 @@ def tier1_paper(cycle_id: str, user: dict) -> dict:
     seeded_mod = agent_modules.seeded_error()
     tasks = [{k: t.get(k) for k in ("task_id", "kind", "comp_id", "skill_code", "title", "prompt", "languages", "starter_code",
                                     "expected_level", "anchor")} for t in paper.get("tasks") or []]
+    comp_of_skill = {s["skill"]: s.get("comp_id") for s in paper.get("job_skills") or []}
+    skill_questions = []
+    for item in paper.get("skill_items") or []:
+        q = db.get_bank_question(item["bank_question_id"])
+        if q:  # never the key
+            skill_questions.append({"question_id": item["bank_question_id"], "skill": item["skill"],
+                                    "comp_id": comp_of_skill.get(item["skill"]), "level": item["target_level"],
+                                    "stem": q["question_text"], "options": [q["option_a"], q["option_b"], q["option_c"], q["option_d"]]})
     return {"cycle": cycle, "questions": questions, "pack_rows": pack["rows"] if pack else [],
-            "pack_columns": seeded_mod.COLUMNS, "flag_choices": seeded_mod.FLAG_CHOICES, "tasks": tasks}
+            "pack_columns": seeded_mod.COLUMNS, "flag_choices": seeded_mod.FLAG_CHOICES, "tasks": tasks,
+            "role": paper.get("role"), "skill_questions": skill_questions}
 
 
 def _item_credit(item: dict, answer: str | None) -> float:
@@ -534,7 +638,9 @@ def _item_credit(item: dict, answer: str | None) -> float:
 
 
 def submit_tier1(cycle_id: str, answers: dict[str, str], flags: list[dict], user: dict, integrity: dict | None = None,
-                 work: dict | None = None) -> dict:
+                 work: dict | None = None, skill_answers: dict[str, str] | None = None) -> dict:
+    from services import integrity as proctoring
+
     cycle = _cycle(cycle_id)
     if user["id"] != cycle["user_id"]:
         raise PermissionError("Access restricted")
@@ -543,6 +649,12 @@ def submit_tier1(cycle_id: str, answers: dict[str, str], flags: list[dict], user
     fw = store.require_framework(cycle["framework_id"])
     cut = fw["cut_scores"]
     paper = _paper(cycle)
+    # The proctoring record so far decides the penalty, exactly as in the skill assessment:
+    # medium risk -> points off every question score; high risk -> held at the decision (Tier 4).
+    record = proctoring.summary(cycle_id)
+    risk = record["risk"] if record and record.get("proctored") else None
+    points = proctoring.MEDIUM_MCQ_PENALTY if risk == "medium" else 0
+    job_skills = score_job_skills(cycle, paper, skill_answers or {}, risk)
     items = {i["question_id"]: i for i in store.cap_items(status=None)}
     groups: dict[tuple[str, str], list[float]] = {}
     policy, c3_sjt = [], []
@@ -567,9 +679,10 @@ def submit_tier1(cycle_id: str, answers: dict[str, str], flags: list[dict], user
         if comp_id not in expect:
             continue
         pct = 100 * sum(credits) / len(credits)
-        score = pct_to_score(pct, cut)
+        score = pct_to_score(max(pct - points, 0), cut)
+        penalty = f", {points} points off for the integrity record" if points else ""
         store.add_score(cycle_id, comp_id, code, score, "auto", scored_by="tier1",
-                        rationale=f"Tier 1: {pct:.0f}% on {len(credits)} item(s) ({cut.get('source', 'cut-scores')})",
+                        rationale=f"Tier 1: {pct:.0f}% on {len(credits)} item(s) ({cut.get('source', 'cut-scores')}){penalty}",
                         evidence_refs=[{"kind": "tier1", "items": len(credits), "pct": round(pct, 1)}])
         summary[f"{comp_id}/{code}"] = {"pct": round(pct, 1), "score": score}
     if attempt:
@@ -595,10 +708,13 @@ def submit_tier1(cycle_id: str, answers: dict[str, str], flags: list[dict], user
     tier1 = json.loads(cycle.get("tier1_json") or "{}")
     tier1["result"] = {"groups": summary, "gate": {"policy_pct": round(policy_pct, 1), "sjt_pct": round(sjt_pct, 1), "passed": passed},
                        "integrity": {k: int(v) for k, v in (integrity or {}).items() if str(v).isdigit()},
-                       "answered": sum(1 for v in answers.values() if v),
+                       "proctoring": {"risk": risk, "points": points},
+                       "answered": sum(1 for v in answers.values() if v) + sum(1 for v in (skill_answers or {}).values() if v),
+                       "skills": {"demonstrated": sum(r["demonstrated"] for r in job_skills), "total": len(job_skills)},
                        "work": {tid: {k: w[k] for k in ("title", "kind", "comp_id", "skill_code", "score")}
                                 for tid, w in work_results.items()}}
     tier1["work"] = work_results
+    tier1["skills"] = job_skills
     if not store.update_cycle(cycle_id, expect_status="tier1", status="tier2", tier1_json=json.dumps(tier1)):
         raise CapabilityError("CAP_TIER1_TWICE", "Your answers were already submitted.", 409)
     governance.record_audit(user["id"], user["role"], "cap_tier1_submitted", f"/cap/cycles/{cycle_id}/tier1",
@@ -624,9 +740,12 @@ def _interview_payload(cycle: dict, comp_id: str) -> dict:
     level = exp["expected_level"]
     all_anchors = store.anchors(fw["framework_id"], comp_id)
     band = store.band(fw["framework_id"], cycle["target_band"]) or {}
+    # The person's own job skills placed in this competency: the interview's workplace scenarios use them.
+    job_skills = [s["skill"] for s in _paper(cycle).get("job_skills") or [] if s.get("comp_id") == comp_id][:12]
     return {
         "comp": {"comp_id": comp_id, "name": comp["name"], "question": comp["question"],
-                 "skills": [{"skill_code": s["skill_code"], "kind": s["kind"], "name": s["name"]} for s in comp["skills"]]},
+                 "skills": [{"skill_code": s["skill_code"], "kind": s["kind"], "name": s["name"]} for s in comp["skills"]],
+                 "job_skills": job_skills},
         "band": {"band_id": band.get("band_id", cycle["target_band"]), "title": band.get("title", ""),
                  "scope": band.get("scope", ""), "expected_level": level, "depth": exp["depth"]},
         "anchors": {str(lv): all_anchors[lv] for lv in (level - 1, level, level + 1) if lv in all_anchors},
@@ -738,6 +857,26 @@ def verify_draft(draft: dict, transcript: list[dict], expected_level: int) -> li
     return failures
 
 
+def end_for_integrity(cycle_id: str, stage: str, user: dict) -> str:
+    """The proctoring strike limit was reached. Tier 1: submitted as it stands (no answers if the page
+    was closed). Interview: every open interview closes on what was said so far. Returns where to go."""
+    cycle = _cycle(cycle_id)
+    if user["id"] != cycle["user_id"]:
+        raise PermissionError("Access restricted")
+    if stage == "tier1" and cycle["status"] == "tier1":
+        submit_tier1(cycle_id, {}, [], user)
+    elif stage == "interview" and cycle["status"] == "tier2":
+        for comp_id, iv in store.interviews(cycle_id).items():
+            if iv["status"] != "open":
+                continue
+            if any(t["role"] == "candidate" for t in iv["transcript"]):
+                _close_interview(_cycle(cycle_id), comp_id)
+            else:
+                store.save_interview(cycle_id, comp_id, status="failed")
+        _advance_if_interviews_done(cycle_id)
+    return f"/cap/cycles/{cycle_id}"
+
+
 def _close_interview(cycle: dict, comp_id: str) -> str | None:
     cycle_id = cycle["cap_cycle_id"]
     iv = store.get_interview(cycle_id, comp_id)
@@ -801,9 +940,58 @@ def confirm_view(cycle_id: str, user: dict) -> dict:
                       "anchors": [(lv, all_anchors.get(lv)) for lv in (level - 1, level, level + 1)],
                       "interview": ivs.get(comp["comp_id"]), "skills": skills,
                       "double": exp["depth"] in ("DEEP", "AI_INTERVIEW") and double_score_selected(cycle_id, comp["comp_id"], pct)})
-    work = (json.loads(cycle.get("tier1_json") or "{}") or {}).get("work") or {}
+    from services import integrity
+
+    tier1 = json.loads(cycle.get("tier1_json") or "{}") or {}
+    work = tier1.get("work") or {}
     return {"cycle": cycle, "comps": comps, "readiness": band_readiness(cycle_id), "gate": store.get_gate(cycle_id),
-            "attempt": store.get_attempt(cycle_id), "framework": fw, "work": list(work.values())}
+            "attempt": store.get_attempt(cycle_id), "framework": fw, "work": list(work.values()),
+            "job_skills": job_skill_rows(tier1), "role": (tier1.get("paper") or {}).get("role"),
+            "proctoring": integrity.summary(cycle_id), "integrity_events": integrity.timeline(cycle_id),
+            "override_min": integrity.OVERRIDE_MIN_CHARS}
+
+
+def job_skill_rows(tier1: dict) -> list[dict]:
+    """Part A results with the assessor's confirmed level (Tier 3) merged in."""
+    confirmed = tier1.get("skills_confirmed") or {}
+    return [{**row, "confirmed": confirmed.get(row["skill"]),
+             "level": (confirmed.get(row["skill"]) or {}).get("level", row["proposed_level"])}
+            for row in tier1.get("skills") or []]
+
+
+def confirm_skill_levels(cycle_id: str, form: dict, user: dict) -> int:
+    """Tier 3, job skills: form {"skill_level_<n>": "3", "skill_reason_<n>": "..."} by row order. A level
+    different from the proposed one needs a reason. Stored on the cycle; written to the skill record at
+    the decision. Returns how many changed."""
+    cycle = _cycle(cycle_id)
+    _require_assessor(cycle, user)
+    if cycle["status"] not in ("tier2", "confirming"):
+        raise CapabilityError("CAP_STATUS", "Skill levels can be confirmed once Tier 1 is submitted and before the decision.", 409)
+    tier1 = json.loads(cycle.get("tier1_json") or "{}") or {}
+    confirmed = dict(tier1.get("skills_confirmed") or {})
+    changed = 0
+    for index, row in enumerate(tier1.get("skills") or []):
+        raw = str(form.get(f"skill_level_{index}") or "").strip()
+        if not raw:
+            continue
+        if not raw.isdigit() or not 0 <= int(raw) <= 5:
+            raise CapabilityError("CAP_SKILL_LEVEL", f"{row['skill']}: choose a level from 0 to 5.")
+        level = int(raw)
+        reason = sanitise_text(form.get(f"skill_reason_{index}"), 400)
+        if level != row["proposed_level"] and len(reason) < 10:
+            raise CapabilityError("CAP_SKILL_REASON", f"Say why {row['skill']} is L{level} rather than the proposed "
+                                                      f"L{row['proposed_level']}.")
+        before = confirmed.get(row["skill"])
+        if before and before["level"] == level and (before.get("reason") or "") == reason:
+            continue
+        confirmed[row["skill"]] = {"level": level, "reason": reason or None, "by": user["id"], "at": store.now()}
+        changed += 1
+    if changed:
+        tier1["skills_confirmed"] = confirmed
+        store.update_cycle(cycle_id, tier1_json=json.dumps(tier1))
+        governance.record_audit(user["id"], user["role"], "cap_skill_levels_confirmed", f"/cap/cycles/{cycle_id}/confirm",
+                                details={"skills": changed})
+    return changed
 
 
 def confirm_scores(cycle_id: str, form: dict, user: dict) -> int:
@@ -877,7 +1065,12 @@ def _course_for(comp_id: str, expected_level: int) -> dict | None:
     return {"course_id": course["course_id"], "title": course["title"]} if course else None
 
 
-def decide_cycle(cycle_id: str, user: dict, today: date | None = None) -> Readiness:
+def decide_cycle(cycle_id: str, user: dict, today: date | None = None, override: str = "") -> Readiness:
+    """Tier 4: evidence and decision. The readiness rules decide; a high-risk proctoring record holds
+    the result at "not yet" unless the assessor overrides it in writing; the job-skill levels confirmed
+    in Tier 3 are written to the person's skill record (TNI)."""
+    from services import integrity
+
     cycle = _cycle(cycle_id)
     _require_assessor(cycle, user)
     if cycle["status"] not in ("tier2", "confirming"):
@@ -888,9 +1081,28 @@ def decide_cycle(cycle_id: str, user: dict, today: date | None = None) -> Readin
         parts = [f"Score these skills first: {missing}." if missing else "",
                  "The C3 gate is not decided yet." if readiness.gate_passed is None else ""]
         raise CapabilityError("CAP_INCOMPLETE", " ".join(p for p in parts if p))
+    record = integrity.summary(cycle_id)
+    high_risk = bool(record and record.get("proctored") and record["risk"] == "high")
+    override = sanitise_text(override, 600)
+    verdict_data = readiness.to_dict()
+    if record and record.get("proctored"):
+        verdict_data["integrity"] = {"risk": record["risk"], "reasons": record["reasons"]}
+    if high_risk:
+        if override and len(override) < integrity.OVERRIDE_MIN_CHARS:
+            raise CapabilityError("CAP_INTEGRITY", "Overriding a high-risk integrity record needs a written reason of at "
+                                                   f"least {integrity.OVERRIDE_MIN_CHARS} characters.")
+        if override:
+            verdict_data["integrity_override"] = override
+        else:  # held: not ready, whatever the scores say; a retake opens after the cool-off
+            verdict_data["integrity_hold"] = True
+            verdict_data["ready"] = False
+    tier1 = json.loads(cycle.get("tier1_json") or "{}") or {}
     if not store.update_cycle(cycle_id, expect_status=("tier2", "confirming"), status="decided", decided_at=store.now(),
-                              verdict_json=json.dumps(readiness.to_dict())):
+                              verdict_json=json.dumps(verdict_data)):
         raise CapabilityError("CAP_STATUS", "Someone decided this cycle a moment ago. Reload to see it.", 409)
+    _record_job_skills(cycle, tier1, user["id"], hold=high_risk and not verdict_data.get("integrity_override"))
+    if high_risk:
+        integrity.report_repeat({"cycle_id": cycle_id, "user_id": cycle["user_id"]}, user["id"])
     today = today or date.today()
     fw = store.require_framework(cycle["framework_id"])
     names = {c["comp_id"]: c["name"] for c in store.competencies(fw["framework_id"])}
@@ -916,15 +1128,40 @@ def decide_cycle(cycle_id: str, user: dict, today: date | None = None) -> Readin
             "detail": (f"Course {course['course_id']}: {course['title']}. " if course else "")
                       + "Policy and situational-judgement items decide the gate.",
             "success_measure": "Passes the C3 policy and SJT cut scores at the next cycle.", "source": "plan"})
+    for row in job_skill_rows(tier1):
+        if row["level"] < (row.get("target_level") or row["tested_level"]) and not verdict_data.get("integrity_hold"):
+            actions.append({
+                "title": f"{row['skill']}: from L{row['level']} to L{row.get('target_level') or row['tested_level']}"[:140],
+                "action_type": "training", "skill": row["skill"], "due_date": (today + timedelta(days=60)).isoformat(),
+                "detail": f"Job skill in {row['comp_id'] or 'the framework'}; My Training Plan shows the mapped course."[:500],
+                "success_measure": f"Shows L{row.get('target_level') or row['tested_level']} in this skill at the next assessment.",
+                "source": "plan"})
     if actions:
         lifecycle_store.add_actions(cycle["user_id"], actions, user["id"])
-    verdict = verdict_text(readiness)
+    verdict = verdict_text(verdict_data)
     engagement.notify([cycle["user_id"], cycle.get("manager_id")], "capability", f"Capability result: {verdict}",
                       f"Target band {cycle['target_band']}. {len(actions)} development action(s) added.",
                       f"/cap/cycles/{cycle_id}")
     governance.record_audit(user["id"], user["role"], "cap_cycle_decided", f"/cap/cycles/{cycle_id}",
-                            details={"ready": readiness.ready, "blocking": len(readiness.blocking)})
+                            details={"ready": verdict_data["ready"], "blocking": len(readiness.blocking),
+                                     "integrity_hold": bool(verdict_data.get("integrity_hold")),
+                                     "integrity_override": bool(verdict_data.get("integrity_override"))})
     return readiness
+
+
+def _record_job_skills(cycle: dict, tier1: dict, by: str, *, hold: bool) -> int:
+    """Tier 4 writes each job skill to the skill record (TNI): demonstrated at the confirmed level ->
+    certified; below it -> an assessed (confirmed) gap. Held results (high-risk integrity) write nothing."""
+    rows = job_skill_rows(tier1)
+    role = (tier1.get("paper") or {}).get("role") or {}
+    if hold or not rows or not role.get("role_id"):
+        return 0
+    record = {"user_id": cycle["user_id"], "role_id": role["role_id"], "cycle_id": None, "certified_by": by}
+    shown = [(r["skill"], r["level"], r["previous_level"]) for r in rows if r["level"] >= r["tested_level"] and r["level"] >= 1]
+    gaps = [(r["skill"], r["level"], r["previous_level"]) for r in rows if r["level"] < r["tested_level"]]
+    written = db.add_certifications(**record, levels=shown) if shown else 0
+    written += db.add_certifications(**record, basis="assessed", levels=gaps) if gaps else 0
+    return written
 
 
 def scorecard(cycle_id: str, user: dict) -> dict:
@@ -960,7 +1197,15 @@ def scorecard(cycle_id: str, user: dict) -> dict:
             "gate": store.get_gate(cycle_id), "c3_expected": (exp.get("C3") or {}).get("expected_level"),
             "framework": fw, "band": store.band(fw["framework_id"], cycle["target_band"]),
             "targets": interview_targets(cycle) if cycle["status"] in ("tier2", "confirming", "decided") else [],
-            "tier1": json.loads(cycle.get("tier1_json") or "{}").get("result")}
+            "tier1": json.loads(cycle.get("tier1_json") or "{}").get("result"),
+            "job_skills": job_skill_rows(json.loads(cycle.get("tier1_json") or "{}") or {}),
+            "role": (_paper(cycle).get("role") or {}), "proctoring": _proctoring(cycle_id),
+            "tier": {"tier1": 1, "tier2": 2, "confirming": 3, "decided": 4}.get(cycle["status"])}
+
+
+def _proctoring(cycle_id: str) -> dict | None:
+    from services import integrity
+    return integrity.summary(cycle_id)
 
 
 # ---------------------------------------------------------------------------

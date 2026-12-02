@@ -49,6 +49,9 @@ MAX_EVENTS_PER_ATTEMPT = 400
 MAX_EVENTS_PER_REQUEST = 20
 
 STAGE_STATUS = {"mcq": "ready_for_assessment", "simulation": "mcq_submitted"}
+# The capability assessment (cap_cycle "CC-..."): the Tier 1 online test and the Tier 2 interview are
+# proctored with the same rules, strikes and penalties.
+CAP_STAGE_STATUS = {"tier1": "tier1", "interview": "tier2"}
 KINDS = {  # what the browser may report -> severity before the rules below
     "rules_accepted": "info", "page_loaded": "info", "screen_check_unavailable": "info", "stage_started": "info",
     "focus_lost": "strike", "fullscreen_exit": "strike", "left_page": "strike", "reopened": "strike",
@@ -287,12 +290,15 @@ def record(cycle: dict, stage: str, raw_events: list) -> dict:
 
 def _tell_manager(cycle: dict, strikes: int) -> None:
     user = db.get_user(cycle["user_id"]) or {}
-    if user.get("manager_id"):
-        engagement.notify([user["manager_id"]], "integrity",
+    capability = str(cycle["cycle_id"]).startswith("CC-")
+    recipients = [user.get("manager_id")] + ([cycle.get("assessor_id")] if capability else [])
+    recipients = [r for r in dict.fromkeys(recipients) if r]
+    if recipients:
+        engagement.notify(recipients, "integrity",
                           f"{user.get('full_name') or cycle['user_id']}'s assessment was submitted automatically",
                           f"{strikes} integrity strikes (leaving the page, exiting full screen or a second display). "
                           "The timeline is on the review page; you decide what happens next.",
-                          f"/manager/validations/{cycle['cycle_id']}")
+                          f"/cap/cycles/{cycle['cycle_id']}" if capability else f"/manager/validations/{cycle['cycle_id']}")
 
 
 # ---------------------------------------------------------------------------
@@ -310,6 +316,21 @@ def cool_off_until(user_id: str, today: date | None = None) -> date | None:
     if not s or s["risk"] != "high":
         return None
     opens = date.fromisoformat((decided[0]["updated_at"] or today.isoformat())[:10]) + timedelta(days=COOL_OFF_DAYS)
+    return opens if opens > today else None
+
+
+def cap_cool_off_until(user_id: str, cycles: list[dict], today: date | None = None) -> date | None:
+    """Capability assessment: a new cycle opens COOL_OFF_DAYS after a decided cycle whose proctoring
+    record was high risk. cycles: the person's capability cycles, newest first."""
+    today = today or date.today()
+    decided = [c for c in cycles if c["status"] == "decided"]
+    if not decided:
+        return None
+    s = summary(decided[0]["cap_cycle_id"])
+    if not s or s["risk"] != "high":
+        return None
+    opens = date.fromisoformat((decided[0].get("decided_at") or decided[0].get("created_at") or today.isoformat())[:10]) \
+        + timedelta(days=COOL_OFF_DAYS)
     return opens if opens > today else None
 
 

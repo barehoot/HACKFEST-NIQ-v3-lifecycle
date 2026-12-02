@@ -13,13 +13,16 @@
   <link rel="stylesheet" href="{{ url_for('static', path='css/lifecycle.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', path='css/workspace.css') }}">
   <script src="{{ url_for('static', path='js/workspace-sidebar.js') }}"></script>
-  {% set show_assistant = current_user and current_user.role in ('employee', 'sme', 'scheduler', 'manager', 'leader', 'hr', 'admin') and not assistant_hidden(request.url.path) %}
+  {# Exam mode: on a proctored test page (skill test, simulation, Tier 1, Tier 2 interview) only the test is on
+     screen: no sidebar, menus, search, notifications or assistant. #}
+  {% set exam_mode = current_user and assistant_hidden(request.url.path) %}
+  {% set show_assistant = current_user and current_user.role in ('employee', 'sme', 'scheduler', 'manager', 'leader', 'hr', 'admin') and not exam_mode %}
   {% if show_assistant %}
   <link rel="stylesheet" href="{{ url_for('static', path='css/ask360i.css') }}">
   <script defer src="{{ url_for('static', path='js/ask360i.js') }}"></script>
   {% endif %}
 </head>
-<body class="talent-app finance-theme">
+<body class="talent-app finance-theme{{ ' exam-mode' if exam_mode }}">
 {% include "partials/workspace_icons.html" %}
 {% macro icon(name) -%}
 <svg class="workspace-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#ws-{{ name }}"/></svg>
@@ -27,6 +30,7 @@
 {# A thin bar in the active role's colour: a screenshot or screen-share always shows which hat is on. #}
 {% if current_user %}<div class="active-role-bar role-{{ current_user.role }}" title="Acting as {{ current_user.role_label }}"></div>{% endif %}
 <div class="finance-shell">
+  {% if not exam_mode %}
   <aside class="finance-sidebar" id="sidebar" aria-label="Primary navigation">
     <div class="finance-brand-wrap">
       <a class="finance-brand" href="{{ landing_path }}" aria-label="Talent 360i home">
@@ -56,8 +60,18 @@
     </div>
   </aside>
   <div class="sidebar-overlay" id="sidebarOverlay"></div>
+  {% endif %}
 
   <section class="finance-main">
+    {% if exam_mode %}
+    <header class="finance-topbar exam-topbar">
+      <div class="finance-top-left"><span class="exam-brand">{% with icon_instance = 'exam-brand-icon' %}{% include "partials/brand_logo.html" %}{% endwith %}</span>
+        <div class="finance-breadcrumb"><strong>{{ self.breadcrumb() }}</strong></div></div>
+      <div class="finance-top-actions"><span class="framework-pill exam-pill">Assessment in progress</span>
+        <span class="workspace-profile" title="{{ current_user.name }}"><span class="finance-avatar small" aria-hidden="true">{{ current_user.initials }}</span>
+          <span class="workspace-profile-name">{{ current_user.name }}</span></span></div>
+    </header>
+    {% else %}
     <header class="finance-topbar">
       <div class="finance-top-left">
         <button class="mobile-menu" type="button" aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false">{{ icon('menu') }}</button>
@@ -78,6 +92,7 @@
         </span>
       </div>
     </header>
+    {% endif %}
 
     {# AI-use notice: only on pages that show AI-generated content; user can dismiss it for the session. #}
     {% set ai_pages = ['/employee/dashboard', '/employee/assessment/', '/employee/evidence/', '/employee/learning',

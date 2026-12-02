@@ -485,10 +485,13 @@ def test_baseline_is_auto_assigned_from_approved_questions_only(portal):
     for c in portal.db.list_cycles_for_user("E-NEW"):
         portal.db.update_cycle(c["cycle_id"], status="manager_approved", manager_decision="approved")
     assert question_bank.baseline_need("E-NEW") == {"needs": False, "reason": "Evaluated for the current role"}
+    # The dashboard no longer starts a separate skill test: skills are gauged in the one capability assessment.
     page = portal.login("emp.tni").get("/employee/dashboard").text  # E-TNI: Skill Delta never assessed, no cycles
+    assert portal.db.get_active_cycle_for_user("E-TNI") is None and "Skills &amp; capability assessment" in page
+    question_bank.ensure_baseline("E-TNI")  # still available to an SME / scheduler, from approved questions only
     cycle = portal.db.get_active_cycle_for_user("E-TNI")
     assert cycle and cycle["match_status"] == "auto_baseline" and cycle["status"] == "ready_for_assessment"
-    assert "baseline skill assessment" in page.lower()
+    assert "baseline skill assessment" in portal.login("emp.tni").get("/employee/dashboard").text.lower()
     questions = portal.db.get_questions_for_cycle(cycle["cycle_id"])
     assert questions and all(q["sme_status"] == "approved" for q in questions)
     assert all('"bank_question_id"' in q["item_json"] for q in questions)
@@ -521,12 +524,14 @@ def test_sme_assigns_a_bank_assessment_to_employees_and_books_a_due_date(portal)
     assert portal.login("emp.base").get("/sme/assign").status_code == 403
 
 
-def test_resume_upload_has_no_question_count(portal):
-    # A new employee with no role on file: nothing to auto-assign, so they see the upload form.
+def test_new_employee_sees_the_one_assessment_not_a_resume_upload(portal):
+    # Skills and capabilities are gauged in one assessment that the manager / HR starts: no separate
+    # resume-driven skill test on the dashboard.
     portal.db.create_user(username="emp.fresh", email="emp.fresh@test.local", password=PASSWORD, full_name="Emp Fresh",
                           role="employee", manager_id="M-ONE")
     page = portal.login("emp.fresh").get("/employee/dashboard").text
-    assert 'name="resume"' in page and "max_items" not in page and "An SME then sets up your assessment" in page
+    assert 'name="resume"' not in page and "max_items" not in page
+    assert "One assessment gauges your job skills and the capability framework together" in page
 
 
 def test_manager_sees_the_ai_use_flag_and_adjusted_score(portal):

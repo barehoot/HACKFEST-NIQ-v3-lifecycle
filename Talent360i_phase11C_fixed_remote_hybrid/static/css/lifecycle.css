@@ -745,6 +745,13 @@ table.compact td, table.compact th { padding: 6px 8px; }
 .lc-card > .pillar-h:first-child { margin-top: 0; }
 .pillar-no { display: inline-grid; place-items: center; min-width: 26px; height: 20px; border-radius: 5px; font-size: 11px; font-weight: 800;
   background: var(--pillar-soft, #eef2f7); color: var(--pillar, #475569); }
+/* The one assessment's four tiers. */
+.tier-steps { list-style: none; margin: 12px 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
+.tier-steps li { border: 1px solid var(--lc-line, #e2e8f0); border-top: 3px solid #cbd5e1; border-radius: 10px; padding: 9px 11px; background: #fff; }
+.tier-steps li b { display: block; font-size: 12.5px; }
+.tier-steps li small { color: var(--lc-muted, #64748b); font-size: 11px; }
+.tier-steps li.done { border-top-color: #16a34a; }
+.tier-steps li.current { border-top-color: #2563eb; background: #f5f9ff; }
 /* Skills and capabilities in one table: a heading row per pillar. */
 tr.pillar-row th { text-align: left; padding: 10px 12px 6px; background: var(--pillar-soft); color: var(--lc-ink, #1e293b);
   border-left: 3px solid var(--pillar); font-size: 12.5px; }

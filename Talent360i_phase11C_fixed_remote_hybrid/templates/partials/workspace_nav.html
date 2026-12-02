@@ -23,8 +23,7 @@
       <a href="/cap/framework" class="{{ 'active' if path == '/cap/framework' else '' }}">{{ icon('framework') }}<span class="sidebar-link-label">Capability Framework</span></a>
     {% endcall %}
     {% call group("employee-nav-3", "Assessments") %}
-      <a href="/employee/assessments" class="{{ 'active' if path.startswith(('/employee/assessment', '/employee/evidence')) else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Skill Assessments</span></a>
-      <a href="/cap/my" class="{{ 'active' if my_cap_active else '' }}">{{ icon('target') }}<span class="sidebar-link-label">Capability Assessments</span></a>
+      <a href="/cap/my" class="{{ 'active' if my_cap_active or path.startswith(('/employee/assessment', '/employee/evidence')) else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">My Assessment</span></a>
       <a href="/employee/calendar" class="{{ 'active' if path == '/employee/calendar' else '' }}">{{ icon('calendar') }}<span class="sidebar-link-label">My Calendar</span></a>
     {% endcall %}
     {% call group("employee-nav-4", "Learning") %}
@@ -51,7 +50,7 @@
     {% endcall %}
     {% call group("sme-nav-5", "Skills & capabilities") %}
       <a href="/cap/framework" class="{{ 'active' if path == '/cap/framework' else '' }}">{{ icon('framework') }}<span class="sidebar-link-label">Capability Framework</span></a>
-      <a href="/cap/my" class="{{ 'active' if my_cap_active else '' }}">{{ icon('target') }}<span class="sidebar-link-label">My Capability Assessments</span></a>
+      <a href="/cap/my" class="{{ 'active' if my_cap_active else '' }}">{{ icon('target') }}<span class="sidebar-link-label">My Assessments</span></a>
     {% endcall %}
   {% elif current_user.role == 'scheduler' %}
     {% call group("scheduler-nav-1", "Assessment operations") %}
@@ -62,7 +61,7 @@
     {% endcall %}
     {% call group("scheduler-nav-2", "Skills & capabilities") %}
       <a href="/cap/framework" class="{{ 'active' if path == '/cap/framework' else '' }}">{{ icon('framework') }}<span class="sidebar-link-label">Capability Framework</span></a>
-      <a href="/cap/my" class="{{ 'active' if my_cap_active else '' }}">{{ icon('target') }}<span class="sidebar-link-label">My Capability Assessments</span></a>
+      <a href="/cap/my" class="{{ 'active' if my_cap_active else '' }}">{{ icon('target') }}<span class="sidebar-link-label">My Assessments</span></a>
     {% endcall %}
   {% elif current_user.role == 'manager' %}
     {% call group("manager-nav-1", "Team overview") %}
@@ -79,10 +78,9 @@
       <a href="/cap/framework" class="{{ 'active' if path == '/cap/framework' else '' }}">{{ icon('framework') }}<span class="sidebar-link-label">Capability Framework</span></a>
     {% endcall %}
     {% call group("manager-nav-3", "Assessments") %}
-      <a href="/manager/assessments" class="{{ 'active' if path == '/manager/assessments' else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Skill Assessments</span></a>
-      <a href="/cap/cycles" class="{{ 'active' if path == '/cap/cycles' else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Capability Assessments</span></a>
-      <a href="/manager/validations" class="{{ 'active' if path.startswith('/manager/validations') else '' }}">{{ icon('check') }}<span class="sidebar-link-label">Validation Queue</span></a>
-      <a href="/cap/my" class="{{ 'active' if my_cap_active else '' }}">{{ icon('target') }}<span class="sidebar-link-label">My Capability Assessments</span></a>
+      <a href="/cap/cycles" class="{{ 'active' if path == '/cap/cycles' else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Team Assessments</span></a>
+      <a href="/manager/validations" class="{{ 'active' if path.startswith(('/manager/validations', '/manager/assessments')) else '' }}">{{ icon('check') }}<span class="sidebar-link-label">Earlier Skill-Test Reviews</span></a>
+      <a href="/cap/my" class="{{ 'active' if my_cap_active else '' }}">{{ icon('target') }}<span class="sidebar-link-label">My Assessments</span></a>
     {% endcall %}
     {% call group("manager-nav-4", "Development and mobility") %}
       <a href="/manager/learning" class="{{ 'active' if path == '/manager/learning' or path.startswith(('/learning/', '/knowledge/')) else '' }}">{{ icon('trend') }}<span class="sidebar-link-label">Learning &amp; TNI</span></a>
@@ -107,12 +105,12 @@
     {% endcall %}
     {% call group("leader-nav-3", "Analytics and decisions") %}
       <a href="/leader/reports" class="{{ 'active' if path == '/leader/reports' or path.startswith('/learning/') else '' }}">{{ icon('file') }}<span class="sidebar-link-label">Organisation Report</span></a>
-      <a href="/cap/cycles" class="{{ 'active' if path == '/cap/cycles' else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Capability Assessments</span></a>
+      <a href="/cap/cycles" class="{{ 'active' if path == '/cap/cycles' else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Assessments</span></a>
       <a href="/leader/item-analysis" class="{{ 'active' if path == '/leader/item-analysis' else '' }}">{{ icon('grid') }}<span class="sidebar-link-label">Item Analysis</span></a>
       <a href="/leader/calibration" class="{{ 'active' if path.startswith('/leader/calibration') else '' }}">{{ icon('target') }}<span class="sidebar-link-label">Manager Calibration</span></a>
       <a href="/leader/promotions" class="{{ 'active' if path.startswith('/leader/promotions') else '' }}">{{ icon('trend') }}<span class="sidebar-link-label">Promotions</span></a>
       <a href="/talent" class="{{ 'active' if path.startswith(('/talent', '/jobs/')) else '' }}">{{ icon('transfer') }}<span class="sidebar-link-label">Talent Pool</span></a>
-      <a href="/cap/my" class="{{ 'active' if my_cap_active else '' }}">{{ icon('target') }}<span class="sidebar-link-label">My Capability Assessments</span></a>
+      <a href="/cap/my" class="{{ 'active' if my_cap_active else '' }}">{{ icon('target') }}<span class="sidebar-link-label">My Assessments</span></a>
     {% endcall %}
     {% call group("leader-nav-4", "Organisation design") %}
       <a href="/org/job-profiles" class="{{ 'active' if path.startswith('/org/job-profiles') else '' }}">{{ icon('file') }}<span class="sidebar-link-label">Job Profiles &amp; Skills</span></a>
@@ -133,8 +131,8 @@
       <a href="/cap/framework" class="{{ 'active' if path == '/cap/framework' else '' }}">{{ icon('framework') }}<span class="sidebar-link-label">Capability Framework</span></a>
       <a href="/cap/heatmap" class="{{ 'active' if path == '/cap/heatmap' else '' }}">{{ icon('grid') }}<span class="sidebar-link-label">Capability Heatmap</span></a>
       <a href="/cap/metrics" class="{{ 'active' if path == '/cap/metrics' else '' }}">{{ icon('chart') }}<span class="sidebar-link-label">Capability Metrics</span></a>
-      <a href="/cap/cycles" class="{{ 'active' if path == '/cap/cycles' else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Capability Assessments</span></a>
-      <a href="/cap/my" class="{{ 'active' if my_cap_active else '' }}">{{ icon('target') }}<span class="sidebar-link-label">My Capability Assessments</span></a>
+      <a href="/cap/cycles" class="{{ 'active' if path == '/cap/cycles' else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Assessments</span></a>
+      <a href="/cap/my" class="{{ 'active' if my_cap_active else '' }}">{{ icon('target') }}<span class="sidebar-link-label">My Assessments</span></a>
     {% endcall %}
     {% call group("hr-nav-3", "Organisation design") %}
       <a href="/org/onboard" class="{{ 'active' if path.startswith('/org/onboard') else '' }}">{{ icon('plus') }}<span class="sidebar-link-label">Onboard a Job Profile</span></a>
@@ -165,14 +163,14 @@
       <a href="/cap/metrics" class="{{ 'active' if path == '/cap/metrics' else '' }}">{{ icon('chart') }}<span class="sidebar-link-label">Capability Metrics</span></a>
     {% endcall %}
     {% call group("admin-nav-4", "Assessments and oversight") %}
-      <a href="/admin/assessments" class="{{ 'active' if path == '/admin/assessments' else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Skill Assessments</span></a>
-      <a href="/cap/cycles" class="{{ 'active' if path == '/cap/cycles' else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Capability Assessments</span></a>
+      <a href="/cap/cycles" class="{{ 'active' if path == '/cap/cycles' else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Assessments</span></a>
+      <a href="/admin/assessments" class="{{ 'active' if path == '/admin/assessments' else '' }}">{{ icon('file') }}<span class="sidebar-link-label">Earlier Skill Tests</span></a>
       <a href="/admin/questions" class="{{ 'active' if path == '/admin/questions' or path.startswith('/sme/questions') else '' }}">{{ icon('file') }}<span class="sidebar-link-label">Questions</span></a>
       <a href="/cap/items" class="{{ 'active' if path.startswith('/cap/items') else '' }}">{{ icon('edit') }}<span class="sidebar-link-label">Capability Items</span></a>
       <a href="/admin/reports" class="{{ 'active' if path == '/admin/reports' else '' }}">{{ icon('chart') }}<span class="sidebar-link-label">Reports</span></a>
       <a href="/admin/audit" class="{{ 'active' if path == '/admin/audit' else '' }}">{{ icon('activity') }}<span class="sidebar-link-label">Audit & Runs</span></a>
       <a href="/admin/budget" class="{{ 'active' if path == '/admin/budget' else '' }}">{{ icon('calendar') }}<span class="sidebar-link-label">Token Budget</span></a>
-      <a href="/cap/my" class="{{ 'active' if my_cap_active else '' }}">{{ icon('target') }}<span class="sidebar-link-label">My Capability Assessments</span></a>
+      <a href="/cap/my" class="{{ 'active' if my_cap_active else '' }}">{{ icon('target') }}<span class="sidebar-link-label">My Assessments</span></a>
     {% endcall %}
   {% endif %}
 </nav>

@@ -1,18 +1,35 @@
 {% extends 'base.html' %}{% set c = paper.cycle %}
-{% block title %}Tier 1 · {{ c.target_band }}{% endblock %}{% block breadcrumb %}Capability / Tier 1{% endblock %}
+{% from 'partials/proctor.html' import proctor with context %}
+{% block title %}Tier 1 · {{ c.target_band }}{% endblock %}{% block breadcrumb %}Assessment / Tier 1 online test{% endblock %}
 {% block content %}
-<div class="page-heading"><div><p class="eyebrow">{{ c.cap_cycle_id }} · TIER 1 · TARGET {{ c.target_band }}</p><h1>Tier 1 · online test</h1>
-  <p>Knowledge and situational-judgement questions, the C3 Responsible-AI gate (pass / fail), a seeded-error data pack, and two work tasks (a written communication and a coding problem) at your grade's expected level. Parts A and B are scored arithmetically, no AI; Agent 4 reviews Part C and the assessor confirms. Submit once.</p></div></div>
+{# One assessment for job skills and capabilities. Proctored with the same rules as before: the pledge, full
+   screen, strikes (leaving, exiting full screen, a second display), blocked copy / paste / screenshots. #}
+{% if proctoring %}{{ proctor(c.cap_cycle_id, 'tier1', proctoring, '/cap/integrity/' ~ c.cap_cycle_id) }}{% endif %}
+<div id="proctor-content">
+{% set total = paper.skill_questions|length + paper.questions|length %}
+<div class="page-heading"><div><p class="eyebrow">{{ c.cap_cycle_id }} · TIER 1 OF 4 · ONLINE TEST · TARGET GRADE {{ c.target_band }}</p><h1>Skills &amp; capability assessment</h1>
+  <p>{% if paper.role %}Your job profile: <b>{{ paper.role.role_name }}</b>. {% endif %}Part A asks about your job skills, each placed in its capability pillar; Part B covers the capability framework and the C3 Responsible-AI gate (pass / fail); Part C is a seeded-error data pack; Part D two work tasks at your grade's expected level. Parts A–C are scored arithmetically, no AI; Agent 4 reviews Part D and your assessor confirms. Submit once.</p></div></div>
 
-<div class="proctor-bar" role="status"><b>Integrity</b><span class="pb-note">Work on your own, without AI tools or other people. Copy and paste are blocked; leaving this page is counted and recorded with your answers.</span>
-  <span class="pb-item">Left the page: <b id="t1-away">0</b></span></div>
-
-<form method="post" action="/cap/cycles/{{ c.cap_cycle_id }}/tier1" class="form-stack cap-tier1" id="tier1-form">
+<form method="post" action="/cap/cycles/{{ c.cap_cycle_id }}/tier1" class="form-stack cap-tier1" id="assessment-form"
+      data-busy-label="Submitting your answers and reviewing your work tasks…">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-  <input type="hidden" name="integrity_away" id="t1-away-field" value="0">
-  <input type="hidden" name="integrity_paste" id="t1-paste-field" value="0">
 
-  <section class="lc-section lc-card"><div class="lc-card-head"><div><h2>Part A · questions ({{ paper.questions|length }})</h2>
+  {% if paper.skill_questions %}
+  <section class="lc-section lc-card"><div class="lc-card-head"><div><h2>Part A · your job skills ({{ paper.skill_questions|length }})</h2>
+    <p>SME-approved questions for your job profile. Each skill is shown with the capability it belongs to.</p></div></div>
+    {% for q in paper.skill_questions %}{% set p = (q.comp_id ~ ' x')|pillar_of if q.comp_id else none %}
+    <fieldset class="cap-item">
+      <legend><span class="cap-chip {{ 'pillar-' ~ p.number if p else '' }}">{{ q.comp_id or 'C4' }}</span>
+        <span class="badge">{{ q.skill }} · L{{ q.level }}</span> {{ loop.index }}. {{ q.stem }}</legend>
+      {% for opt in q.options %}{% set key = 'ABCD'[loop.index0] %}
+      <label class="inline-check"><input type="radio" name="s_{{ q.question_id }}" value="{{ key }}"> <b>{{ key }}.</b> {{ opt }}</label>
+      {% endfor %}
+    </fieldset>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  <section class="lc-section lc-card"><div class="lc-card-head"><div><h2>Part B · capability questions ({{ paper.questions|length }})</h2>
     <p>For <b>situational</b> items, pick the response you would actually choose. C3 items decide the Responsible-AI gate.</p></div></div>
     {% for q in paper.questions %}
     <fieldset class="cap-item">
@@ -22,11 +39,11 @@
       <label class="inline-check"><input type="radio" name="q_{{ q.question_id }}" value="{{ key }}"> <b>{{ key }}.</b> {{ opt }}</label>
       {% endfor %}
     </fieldset>
-    {% else %}<div class="lc-empty">No approved items for this band yet; the assessor scores those skills.</div>{% endfor %}
+    {% else %}<div class="lc-empty">No approved items for this grade yet; the assessor scores those skills.</div>{% endfor %}
   </section>
 
   {% if paper.pack_rows %}
-  <section class="lc-section lc-card"><div class="lc-card-head"><div><h2>Part B · seeded-error data pack</h2>
+  <section class="lc-section lc-card"><div class="lc-card-head"><div><h2>Part C · seeded-error data pack</h2>
     <p>A retailer extract for week <b>2026-W47</b>, sold in single units (EA). Some rows contain planted errors. For each row you think is wrong, choose what is wrong with it; leave correct rows as OK. Wrong flags count against you once you pass three.</p></div></div>
     <div class="table-wrap"><table class="seeded-pack"><thead><tr><th>#</th>{% for col in paper.pack_columns %}<th>{{ col }}</th>{% endfor %}<th>Flag</th></tr></thead><tbody>
     {% for r in paper.pack_rows %}<tr><td>{{ r.row }}</td>{% for col in paper.pack_columns %}<td>{{ r[col] }}</td>{% endfor %}
@@ -36,7 +53,7 @@
   {% endif %}
 
   {% if paper.tasks %}
-  <section class="lc-section lc-card"><div class="lc-card-head"><div><h2>Part C · work tasks ({{ paper.tasks|length }})</h2>
+  <section class="lc-section lc-card"><div class="lc-card-head"><div><h2>Part D · work tasks ({{ paper.tasks|length }})</h2>
     <p>Assigned automatically for grade {{ c.target_band }}, at the level the capability matrix expects. Agent 4 reviews your work against the level description; your assessor confirms the score. An empty answer scores 1.</p></div></div>
     {% for t in paper.tasks %}
     <fieldset class="work-task">
@@ -56,14 +73,22 @@
   </section>
   {% endif %}
 
-  <label class="proctor-pledge"><input type="checkbox" name="pledge" required> I completed this test myself, without AI tools, other people or other sources.</label>
-  <button class="button primary" type="submit" onclick="return confirm('Submit Tier 1? You can submit only once.')">Submit Tier 1</button>
+  <div class="assessment-actions"><span class="hint">Answers stay on this page until you submit. Leaving the page is a strike.</span>
+    <button class="button primary" type="button" id="submit-assessment">Submit Tier 1</button></div>
 </form>
+
+<div class="modal-backdrop hidden" id="submit-modal" role="dialog" aria-modal="true" aria-labelledby="submit-title"><div class="modal">
+  <span class="modal-icon">✓</span><h2 id="submit-title">Submit Tier 1?</h2>
+  <p>You answered <b id="modal-answered">0</b> of {{ total }} questions. You can submit only once.</p>
+  <div class="modal-actions"><button class="button secondary" type="button" data-close-modal>Keep working</button>
+    <button class="button" type="button" id="confirm-submit">Submit now</button></div></div></div>
+</div>
 {% endblock %}
 {% block page_scripts %}
 <script>
 (function () {
-  var away = 0, paste = 0, awayEl = document.getElementById('t1-away');
+  var form = document.getElementById('assessment-form');
+  var modal = document.getElementById('submit-modal');
   // Tab inserts four spaces in the code boxes instead of leaving the field.
   document.querySelectorAll('textarea.code-input').forEach(function (ta) {
     ta.addEventListener('keydown', function (e) {
@@ -73,14 +98,19 @@
       ta.selectionStart = ta.selectionEnd = s + 4;
     });
   });
-  function bump() { away += 1; awayEl.textContent = away; document.getElementById('t1-away-field').value = away; }
-  document.addEventListener('visibilitychange', function () { if (document.hidden) bump(); });
-  window.addEventListener('blur', function () { if (!document.hidden) bump(); });
-  ['copy', 'paste', 'cut', 'contextmenu', 'drop'].forEach(function (evt) {
-    document.getElementById('tier1-form').addEventListener(evt, function (e) {
-      e.preventDefault(); paste += 1; document.getElementById('t1-paste-field').value = paste;
-    });
+  // An in-page confirmation: a browser dialog would take the focus out of the proctored page.
+  document.getElementById('submit-assessment').addEventListener('click', function () {
+    var names = {};
+    form.querySelectorAll('input[type=radio]:checked').forEach(function (r) { names[r.name] = 1; });
+    document.getElementById('modal-answered').textContent = Object.keys(names).length;
+    modal.classList.remove('hidden');
+  });
+  modal.querySelector('[data-close-modal]').addEventListener('click', function () { modal.classList.add('hidden'); });
+  document.getElementById('confirm-submit').addEventListener('click', function () {
+    modal.classList.add('hidden');
+    if (form.requestSubmit) form.requestSubmit(); else form.submit();
   });
 })();
 </script>
+{% if proctoring %}<script src="{{ url_for('static', path='js/proctor.js') }}"></script>{% endif %}
 {% endblock %}

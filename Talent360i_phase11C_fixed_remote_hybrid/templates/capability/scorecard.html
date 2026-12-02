@@ -6,9 +6,22 @@
   <h1>{{ c.person_name }}</h1>
   <p>Assessor: <b>{{ c.assessor_name or '—' }}</b> · Stage: <b>{{ c.status }}</b>{% if card.frozen %} · verdict frozen {{ c.decided_at[:10] }}{% endif %} · Framework {{ d.framework_id }}</p></div>
   {% if is_assessor and c.status in ('tier2', 'confirming') %}<a class="button primary" href="/cap/cycles/{{ c.cap_cycle_id }}/confirm">Confirm scores →</a>{% endif %}
-  {% if is_subject and c.status == 'tier1' %}<a class="button primary" href="/cap/cycles/{{ c.cap_cycle_id }}/tier1">Start Tier 1 →</a>{% endif %}
+  {% if is_subject and c.status == 'tier1' %}<a class="button primary" href="/cap/cycles/{{ c.cap_cycle_id }}/tier1">Start Tier 1 (proctored) →</a>{% endif %}
 </div>
 {% if notice %}<div class="flash ok" role="status">{{ notice }}</div>{% endif %}
+
+{# One assessment, four tiers: job skills and capabilities together. #}
+<ol class="tier-steps" aria-label="Assessment tiers">
+  {% for n, name, detail in [(1, 'Online test', 'job skills · capability items · C3 gate · data pack · work tasks'),
+                             (2, 'AI interview', 'workplace scenarios per DEEP / AI INTERVIEW competency'),
+                             (3, 'Assessor check', 'live check · confirms capability scores and job-skill levels'),
+                             (4, 'Evidence & decision', 'verdict frozen · skill record updated')] %}
+  <li class="{{ 'done' if card.tier and (n < card.tier or c.status == 'decided') else ('current' if n == card.tier else '') }}">
+    <b>Tier {{ n }} · {{ name }}</b><small>{{ detail }}</small></li>
+  {% endfor %}
+</ol>
+{% set pr = card.proctoring %}
+{% if pr and pr.proctored %}<p class="lc-meta">Proctored · <span class="sig {{ 'tone-bad' if pr.risk == 'high' else ('tone-warn' if pr.risk == 'medium' else 'tone-good') }}">{{ pr.risk }} integrity risk</span> · {{ pr.strikes }} of {{ pr.max_strikes }} strikes{% if d.integrity_override %} · overridden by the assessor: “{{ d.integrity_override }}”{% endif %}</p>{% endif %}
 
 <div class="verdict-banner {{ 'ready' if d.ready else ('blocked' if d.blocking or d.gate_passed is false else 'pending') }}" role="status">
   <strong>{{ card.verdict }}</strong>
@@ -43,6 +56,18 @@
   </tbody></table></div>
   <p class="lc-meta">Tier 1 cut-scores: {{ card.framework.cut_scores.source or 'framework cut-scores' }}.</p>
 </section>
+
+{% if card.job_skills %}
+<section class="lc-section lc-card">
+  <div class="lc-card-head"><div><h2>Job skills{% if card.role.role_name %} · {{ card.role.role_name }}{% endif %}</h2>
+    <p>Gauged in the same assessment (Tier 1 Part A), each in its capability; the assessor confirms the level in Tier 3 and the decision writes it to the skill record.</p></div></div>
+  <div class="table-wrap"><table><thead><tr><th>Skill</th><th>Capability</th><th>Part A</th><th>Tested</th><th>Level</th></tr></thead><tbody>
+  {% for s in card.job_skills %}<tr><td><b>{{ s.skill }}</b></td><td>{{ s.comp_id|cap_label if s.comp_id else '—' }}</td>
+    <td>{{ s.correct }}/{{ s.total }}{% if not is_subject %} · {{ s.pct|round|int }}%{% endif %}</td><td>L{{ s.tested_level }}</td>
+    <td>L{{ s.level }}{% if s.confirmed %} <span class="badge success">confirmed</span>{% else %} <small>proposed</small>{% endif %}</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% endif %}
 
 {% if d.gates %}
 <section class="lc-section lc-card"><div class="lc-card-head"><div><h2>Readiness gate · {{ c.current_band }} → {{ c.target_band }}</h2><p>Promotion is earned by evidence already visible in the work. Counts are confirmed evidence items tagged to the statement's competencies.</p></div></div>

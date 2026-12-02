@@ -207,7 +207,24 @@ def logout(request: Request, csrf_token: Annotated[str, Form()] = ""):
 
 
 # ---------------- Employee ----------------
+def _assessment_card(uid: str) -> dict | None:
+    """The one assessment (skills + capabilities, four tiers): the open cycle, else the latest decided one."""
+    try:
+        cycles = [c for c in capability_store.list_cycles(user_ids=[uid], limit=20) if c["status"] != "cancelled"]
+    except sqlite3.Error:
+        return None
+    if not cycles:
+        return None
+    cyc = next((c for c in cycles if c["status"] != "decided"), cycles[0])
+    tier = {"tier1": 1, "tier2": 2, "confirming": 3, "decided": 4}[cyc["status"]]
+    verdict = (capability_service.verdict_text(json.loads(cyc["verdict_json"]))
+               if cyc["status"] == "decided" and cyc.get("verdict_json") else None)
+    return {"cycle": cyc, "tier": tier, "verdict": verdict}
+
+
 def employee_dashboard_page(request: Request, user: dict, status_code: int = 200, upload_error: str | None = None):
+    # The separate skill assessment is retired for new attempts; one already under way can finish, and
+    # past results still show.
     cycle = api_client.get_employee_cycle(employee_scope(user))
     decided = cycle and cycle["status"] in ("manager_approved", "manager_rejected")
     cool_off = integrity.cool_off_until(employee_scope(user))
@@ -215,6 +232,7 @@ def employee_dashboard_page(request: Request, user: dict, status_code: int = 200
     auto_submitted = bool(cycle and cycle["status"] == "pending_manager_approval"
                           and (integrity.summary(cycle["cycle_id"]) or {}).get("auto_submitted"))
     return render(request, "employee/dashboard.html", status_code=status_code, cycle=cycle, upload_error=upload_error,
+                  assessment=_assessment_card(employee_scope(user)),
                   cool_off=cool_off, notice=request.session.pop("flash", None), auto_submitted=auto_submitted,
                   certified=db.list_certifications(cycle_id=cycle["cycle_id"]) if decided else [],
                   outline=next(iter(db.list_outlines(cycle_id=cycle["cycle_id"])), None) if decided else None,
@@ -225,10 +243,8 @@ def employee_dashboard_page(request: Request, user: dict, status_code: int = 200
 
 @app.get("/employee/dashboard")
 def employee_dashboard(request: Request, user: dict = Depends(auth.require_role("employee", "admin"))):
-    # Auto-assigns an assessment built from pre-approved bank questions when the
-    # employee has never been evaluated for their current role, was sent back to
-    # retake, or finished their skill-gap training (idempotent; see question_bank).
-    question_bank.ensure_baseline(employee_scope(user))
+    # Skills are gauged inside the one capability assessment (Tier 1 Part A uses the same SME-approved
+    # bank questions), so the dashboard no longer auto-assigns a separate skill assessment.
     return employee_dashboard_page(request, user)
 
 

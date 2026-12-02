@@ -244,7 +244,12 @@ def test_reject_assigns_gap_training_then_a_reassessment_once_it_is_done(portal)
     assert portal.db.get_event(events[0]["event_id"])["event_date"] == date.today().isoformat()
     need = portal.question_bank.baseline_need("E-GAP")
     assert need["needs"] and need["source"] == "auto_reassessment" and need["focus"][0] == "Skill A"
+    # The dashboard no longer starts a separate skill test (skills are gauged inside the one capability
+    # assessment); the bank re-assessment can still be assigned explicitly.
+    before = len(portal.db.list_cycles_for_user("E-GAP"))
     portal.login("emp.gap").get("/employee/dashboard")
+    assert len(portal.db.list_cycles_for_user("E-GAP")) == before
+    portal.question_bank.ensure_baseline("E-GAP")
     retake = portal.db.get_active_cycle_for_user("E-GAP")
     assert retake["match_status"] == "auto_reassessment" and retake["status"] == "ready_for_assessment"
 

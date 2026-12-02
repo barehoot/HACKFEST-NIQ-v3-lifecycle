@@ -466,6 +466,32 @@ SCHEMA = (
         updated_at TEXT NOT NULL
     )
     """,
+    # The same proctoring record for capability assessments (cap_cycle ids start "CC-"):
+    # Tier 1 online test and the Tier 2 interview.
+    """
+    CREATE TABLE IF NOT EXISTS cap_integrity_events (
+        event_id TEXT PRIMARY KEY,
+        cycle_id TEXT NOT NULL,
+        user_id TEXT NOT NULL REFERENCES users(user_id),
+        stage TEXT NOT NULL CHECK(stage IN ('tier1', 'interview')),
+        kind TEXT NOT NULL,
+        severity TEXT NOT NULL CHECK(severity IN ('info', 'minor', 'strike', 'system')),
+        seconds REAL,
+        detail_json TEXT,
+        created_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS cap_integrity_summaries (
+        cycle_id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(user_id),
+        risk TEXT NOT NULL CHECK(risk IN ('low', 'medium', 'high')),
+        strikes INTEGER NOT NULL DEFAULT 0,
+        locked_stage TEXT,
+        summary_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """,
 )
 
 # Indexes for the paths that grow with headcount. Tables that only exist once
@@ -2571,13 +2597,20 @@ def pulses_for_users(user_ids, since_week: str) -> dict[str, list[dict]]:
 # Assessment integrity (services/integrity.py owns the policy)
 # ---------------------------------------------------------------------------
 
+def _integrity_tables(cycle_id: str) -> tuple[str, str]:
+    """Skill-assessment attempts and capability cycles ("CC-...") keep separate, identical records."""
+    return (("cap_integrity_events", "cap_integrity_summaries") if str(cycle_id).startswith("CC-")
+            else ("integrity_events", "integrity_summaries"))
+
+
 def add_integrity_events(rows: list[dict]) -> None:
     if not rows:
         return
+    events, _ = _integrity_tables(rows[0]["cycle_id"])
     c = conn()
     try:
         c.executemany(
-            "INSERT INTO integrity_events (event_id, cycle_id, user_id, stage, kind, severity, seconds, detail_json, created_at) "
+            f"INSERT INTO {events} (event_id, cycle_id, user_id, stage, kind, severity, seconds, detail_json, created_at) "  # nosec B608 -- fixed table names
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [(_id("INT"), r["cycle_id"], r["user_id"], r["stage"], r["kind"], r["severity"], r.get("seconds"),
               json.dumps(r.get("detail") or {}), r.get("created_at") or _now()) for r in rows])
@@ -2587,19 +2620,22 @@ def add_integrity_events(rows: list[dict]) -> None:
 
 
 def integrity_events(cycle_id: str) -> list[dict]:
+    events, _ = _integrity_tables(cycle_id)
     c = conn()
     try:
-        rows = c.execute("SELECT * FROM integrity_events WHERE cycle_id = ? ORDER BY created_at, rowid", (cycle_id,)).fetchall()
+        rows = c.execute(f"SELECT * FROM {events} WHERE cycle_id = ? ORDER BY created_at, rowid",  # nosec B608
+                         (cycle_id,)).fetchall()
         return [{**dict(r), "detail": json.loads(r["detail_json"] or "{}")} for r in rows]
     finally:
         c.close()
 
 
 def save_integrity_summary(cycle_id: str, user_id: str, summary: dict) -> None:
+    _, summaries = _integrity_tables(cycle_id)
     c = conn()
     try:
         c.execute(
-            "INSERT INTO integrity_summaries (cycle_id, user_id, risk, strikes, locked_stage, summary_json, updated_at) "
+            f"INSERT INTO {summaries} (cycle_id, user_id, risk, strikes, locked_stage, summary_json, updated_at) "  # nosec B608
             "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(cycle_id) DO UPDATE SET risk = excluded.risk, "
             "strikes = excluded.strikes, locked_stage = excluded.locked_stage, summary_json = excluded.summary_json, "
             "updated_at = excluded.updated_at",
@@ -2612,18 +2648,23 @@ def save_integrity_summary(cycle_id: str, user_id: str, summary: dict) -> None:
 def integrity_summaries(cycle_ids) -> dict[str, dict]:
     c = conn()
     try:
-        return {r["cycle_id"]: {**json.loads(r["summary_json"]), "updated_at": r["updated_at"]} for r in c.execute(
-            "SELECT cycle_id, summary_json, updated_at FROM integrity_summaries WHERE cycle_id IN (SELECT value FROM json_each(?))",
-            (_ids_param(cycle_ids),)).fetchall()}
+        out = {}
+        for table in ("integrity_summaries", "cap_integrity_summaries"):
+            out.update({r["cycle_id"]: {**json.loads(r["summary_json"]), "updated_at": r["updated_at"]} for r in c.execute(
+                f"SELECT cycle_id, summary_json, updated_at FROM {table} "  # nosec B608 -- fixed table names
+                "WHERE cycle_id IN (SELECT value FROM json_each(?))", (_ids_param(cycle_ids),)).fetchall()})
+        return out
     finally:
         c.close()
 
 
 def high_risk_attempts(user_id: str, since: str) -> list[str]:
+    """High-risk attempts across both the skill assessment and capability cycles."""
     c = conn()
     try:
         return [r[0] for r in c.execute(
-            "SELECT cycle_id FROM integrity_summaries WHERE user_id = ? AND risk = 'high' AND updated_at >= ? ORDER BY updated_at",
-            (user_id, since)).fetchall()]
+            "SELECT cycle_id, updated_at FROM integrity_summaries WHERE user_id = ? AND risk = 'high' AND updated_at >= ? "
+            "UNION ALL SELECT cycle_id, updated_at FROM cap_integrity_summaries WHERE user_id = ? AND risk = 'high' "
+            "AND updated_at >= ? ORDER BY updated_at", (user_id, since, user_id, since)).fetchall()]
     finally:
         c.close()

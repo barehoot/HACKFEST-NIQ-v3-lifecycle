@@ -15,10 +15,10 @@ import json
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 
 from domain import governance
-from services import api_client, auth, capability, capability_training, db, lifecycle_store, role_grants, security
+from services import api_client, auth, capability, capability_training, db, integrity, lifecycle_store, role_grants, security
 from services import capability_store as store
 from services.backend_api import BackendAPIError
 from services.capability_store import CapabilityError
@@ -147,14 +147,27 @@ def cap_scorecard(request: Request, cycle_id: str, user: dict = Depends(auth.req
 # Tier 1
 # ---------------------------------------------------------------------------
 
+LIMIT_FLASH = ("This part of your assessment was submitted automatically because the integrity strike limit was "
+               "reached. Your assessor will review it with the record of what happened.")
+
+
+def _end_for_integrity(request: Request, cycle_id: str, stage: str, user: dict):
+    target = _guard(lambda: capability.end_for_integrity(cycle_id, stage, user))
+    flash(request, LIMIT_FLASH)
+    return RedirectResponse(target, status_code=303)
+
+
 @router.get("/cap/cycles/{cycle_id}/tier1")
 def cap_tier1(request: Request, cycle_id: str, user: dict = Depends(auth.require_user)):
+    cycle_id = security.clean_form_text(cycle_id, 40)
     try:
         paper = _guard(lambda: capability.tier1_paper(cycle_id, user))
     except CapabilityError as exc:
         flash(request, str(exc))
-        return RedirectResponse(f"/cap/cycles/{security.clean_form_text(cycle_id, 40)}", status_code=303)
-    return render(request, "capability/tier1.html", paper=paper)
+        return RedirectResponse(f"/cap/cycles/{cycle_id}", status_code=303)
+    if integrity.locked(cycle_id):  # the strike limit was reached and the page closed before it could submit
+        return _end_for_integrity(request, cycle_id, "tier1", user)
+    return render(request, "capability/tier1.html", paper=paper, proctoring=integrity.client_view(cycle_id, "tier1"))
 
 
 @router.post("/cap/cycles/{cycle_id}/tier1")
@@ -162,6 +175,9 @@ async def cap_tier1_submit(request: Request, cycle_id: str, user: dict = Depends
     form = await request.form()
     security.validate_csrf(request, form.get("csrf_token", ""))
     answers = {k[2:]: security.clean_form_text(v, 1) for k, v in form.items() if k.startswith("q_")}
+    # Part A job-skill questions (bank ids): s_<question_id>
+    skill_answers = {security.clean_form_text(k[2:], 40): security.clean_form_text(v, 1) for k, v in form.items()
+                     if k.startswith("s_")}
     flags = []
     for key, value in form.items():
         if key.startswith("flag_") and value:
@@ -175,14 +191,16 @@ async def cap_tier1_submit(request: Request, cycle_id: str, user: dict = Depends
             task_id = security.clean_form_text(key[5:], 20)
             work[task_id] = {"text": str(value or ""), "language": security.clean_form_text(form.get(f"work_lang_{task_id}"), 20)}
     try:
-        integrity = {"away": security.clean_form_text(form.get("integrity_away"), 6),
-                     "blocked_copy_paste": security.clean_form_text(form.get("integrity_paste"), 6)}
-        _guard(lambda: capability.submit_tier1(security.clean_form_text(cycle_id, 40), answers, flags[:100], user, integrity,
-                                               work=dict(list(work.items())[:4])))
+        browser_counts = {"away": security.clean_form_text(form.get("integrity_away"), 6),
+                          "blocked_copy_paste": security.clean_form_text(form.get("integrity_paste"), 6)}
+        _guard(lambda: capability.submit_tier1(security.clean_form_text(cycle_id, 40), answers, flags[:100], user,
+                                               browser_counts, work=dict(list(work.items())[:4]),
+                                               skill_answers=dict(list(skill_answers.items())[:40])))
     except CapabilityError as exc:
         flash(request, str(exc))
         return RedirectResponse(f"/cap/cycles/{security.clean_form_text(cycle_id, 40)}", status_code=303)
-    flash(request, "Tier 1 and your work tasks are submitted. Next: the Tier 2 interview, one competency at a time.")
+    flash(request, LIMIT_FLASH if integrity.locked(security.clean_form_text(cycle_id, 40)) else
+          "Tier 1 is submitted. Next: Tier 2, the interview, one competency at a time.")
     return RedirectResponse(f"/cap/cycles/{security.clean_form_text(cycle_id, 40)}", status_code=303)
 
 
@@ -192,12 +210,50 @@ async def cap_tier1_submit(request: Request, cycle_id: str, user: dict = Depends
 
 @router.get("/cap/cycles/{cycle_id}/interview/{comp_id}")
 def cap_interview(request: Request, cycle_id: str, comp_id: str, user: dict = Depends(auth.require_user)):
+    cycle_id = security.clean_form_text(cycle_id, 40)
+    cycle = store.get_cycle(cycle_id)
+    if cycle and cycle["user_id"] == user["id"] and cycle["status"] == "tier2" and integrity.locked(cycle_id):
+        return _end_for_integrity(request, cycle_id, "interview", user)
     try:
-        view = _guard(lambda: capability.interview_view(security.clean_form_text(cycle_id, 40), security.clean_form_text(comp_id, 4), user))
+        view = _guard(lambda: capability.interview_view(cycle_id, security.clean_form_text(comp_id, 4), user))
     except CapabilityError as exc:
         flash(request, str(exc))
-        return RedirectResponse(f"/cap/cycles/{security.clean_form_text(cycle_id, 40)}", status_code=303)
-    return render(request, "capability/interview.html", view=view, notice=view["notice"] or pop_flash(request))
+        return RedirectResponse(f"/cap/cycles/{cycle_id}", status_code=303)
+    return render(request, "capability/interview.html", view=view, notice=view["notice"] or pop_flash(request),
+                  proctoring=integrity.client_view(cycle_id, "interview"))
+
+
+@router.post("/cap/integrity/{cycle_id}")
+async def cap_integrity_events(request: Request, cycle_id: str, user: dict = Depends(auth.require_user)):
+    """Proctoring reports from Tier 1 and the Tier 2 interview (static/js/proctor.js), with the same
+    rules, strikes and penalties as the skill assessment."""
+    body = await request.body()
+    if len(body) > 16_000:
+        raise HTTPException(413, "Too much data")
+    try:
+        payload = json.loads(body or b"{}")
+    except ValueError:
+        raise HTTPException(400, "Malformed report") from None
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "Malformed report")
+    security.validate_csrf(request, str(payload.get("csrf_token") or ""))
+    stage = payload.get("stage")
+    if stage not in integrity.CAP_STAGE_STATUS:
+        raise HTTPException(400, "Unknown stage")
+    cycle = store.get_cycle(security.clean_form_text(cycle_id, 40))
+    if not cycle or cycle["user_id"] != user["id"] or cycle["status"] != integrity.CAP_STAGE_STATUS[stage]:
+        return JSONResponse({"ignored": True})  # e.g. a closing page's beacon after the stage moved on
+    events = payload.get("events") if isinstance(payload.get("events"), list) else []
+    result = integrity.record({**cycle, "cycle_id": cycle["cap_cycle_id"]}, stage, events)
+    if result["limit"]:
+        governance.record_audit(user["id"], user["role"], "integrity_strike_limit", f"/cap/integrity/{cycle['cap_cycle_id']}",
+                                details={"stage": stage, "strikes": result["strikes"]})
+        if stage == "interview":
+            result["redirect"] = _guard(lambda: capability.end_for_integrity(cycle["cap_cycle_id"], stage, user))
+            flash(request, LIMIT_FLASH)
+        else:
+            result["action"] = "submit_mcq"  # the page submits Tier 1 as it stands
+    return JSONResponse(result)
 
 
 @router.post("/cap/cycles/{cycle_id}/interview/{comp_id}")
@@ -248,9 +304,10 @@ async def cap_confirm_post(request: Request, cycle_id: str, user: dict = Depends
     security.validate_csrf(request, form.get("csrf_token", ""))
     try:
         written = _guard(lambda: capability.confirm_scores(security.clean_form_text(cycle_id, 40), dict(form), user))
+        levels = _guard(lambda: capability.confirm_skill_levels(security.clean_form_text(cycle_id, 40), dict(form), user))
     except CapabilityError as exc:
         return confirm_page(request, cycle_id, user, status_code=_error_status(exc), error=str(exc))
-    flash(request, f"Saved {written} score(s).")
+    flash(request, f"Saved {written} capability score(s) and {levels} job-skill level(s).")
     return RedirectResponse(f"/cap/cycles/{security.clean_form_text(cycle_id, 40)}/confirm", status_code=303)
 
 
@@ -269,13 +326,17 @@ async def cap_second_score(request: Request, cycle_id: str, user: dict = Depends
 
 
 @router.post("/cap/cycles/{cycle_id}/decide")
-def cap_decide(request: Request, cycle_id: str, csrf_token: Annotated[str, Form()] = "", user: dict = Depends(auth.require_user)):
+def cap_decide(request: Request, cycle_id: str, override: Annotated[str, Form()] = "", csrf_token: Annotated[str, Form()] = "",
+               user: dict = Depends(auth.require_user)):
     security.validate_csrf(request, csrf_token)
+    cycle_id = security.clean_form_text(cycle_id, 40)
     try:
-        readiness = _guard(lambda: capability.decide_cycle(security.clean_form_text(cycle_id, 40), user))
+        _guard(lambda: capability.decide_cycle(cycle_id, user, override=override))
     except CapabilityError as exc:
         return confirm_page(request, cycle_id, user, status_code=_error_status(exc), error=str(exc))
-    flash(request, f"Decided: {capability.verdict_text(readiness)}. The verdict is frozen; blocking skills became development actions.")
+    verdict = capability.verdict_text(json.loads(store.get_cycle(cycle_id)["verdict_json"]))
+    flash(request, f"Decided: {verdict}. The verdict is frozen; the job-skill levels went to the skill record and "
+                   "the gaps became development actions.")
     return RedirectResponse(f"/cap/cycles/{security.clean_form_text(cycle_id, 40)}", status_code=303)
 
 
