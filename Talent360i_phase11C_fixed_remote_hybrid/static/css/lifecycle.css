@@ -743,6 +743,18 @@ table.compact td, table.compact th { padding: 6px 8px; }
 .pillar-h .pillar-no { display: inline-grid; place-items: center; min-width: 26px; height: 20px; border-radius: 5px; font-size: 11px;
   background: var(--pillar-soft, #eef2f7); color: var(--pillar, #475569); }
 .lc-card > .pillar-h:first-child { margin-top: 0; }
+.pillar-no { display: inline-grid; place-items: center; min-width: 26px; height: 20px; border-radius: 5px; font-size: 11px; font-weight: 800;
+  background: var(--pillar-soft, #eef2f7); color: var(--pillar, #475569); }
+/* Skills and capabilities in one table: a heading row per pillar. */
+tr.pillar-row th { text-align: left; padding: 10px 12px 6px; background: var(--pillar-soft); color: var(--lc-ink, #1e293b);
+  border-left: 3px solid var(--pillar); font-size: 12.5px; }
+tr.pillar-row small { font-weight: 600; margin-left: 4px; }
+.cap-panel { margin: 14px 0; }
+.cap-pillars { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; padding: 0 18px 18px; }
+.cap-pillar { border: 1px solid var(--lc-line, #e2e8f0); border-top: 3px solid var(--pillar); border-radius: 10px; padding: 10px 12px; background: #fff; }
+.cap-pillar h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; font-size: 13px; }
+.cap-pillar ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.cap-pillar li { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; }
 /* AI-pitch review: Target | Capability | Critical, then the behaviour on its own row. */
 .pitch-fields { grid-template-columns: 90px minmax(200px, 1fr) auto; }
 .pitch-fields .pitch-behaviour { grid-column: 1 / -1; }

@@ -1,6 +1,10 @@
-"""Authenticated, session-bound Ask 360i guidance and confirmed actions."""
+"""Authenticated, session-bound Ask 360i: AI answers grounded in the user's own workspace facts,
+and actions the user confirms before anything changes.
+
+Off limits everywhere: assessment answers, credentials and employee ranking. On proctored assessment
+pages the assistant isn't rendered at all, and these endpoints refuse.
+"""
 from hashlib import sha256
-import re
 import secrets
 import time
 from typing import Annotated, Literal
@@ -10,16 +14,15 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from domain import governance
 from routes.web import leader_scope
-from services import ask360i, auth, lifecycle_store, security
+from services import ask360i, ask360i_actions, auth, lifecycle_store, security
+from services.ask360i_actions import ActionError
+from services.backend_api import BackendAPIError
 
 router = APIRouter(prefix="/ask360i", include_in_schema=False)
-ACT_ROLES = frozenset({"manager", "leader", "admin"})
-MARK_READ = "Mark my unread notifications as read"
-ACTION_REQUESTS = {MARK_READ.lower(), "mark unread notifications as read", "mark notifications as read",
-                   "mark my notifications as read", "mark all my notifications as read"}
 ACTION_SESSION_KEY = "ask360i_pending_action"
-ACTION_LIMIT = 20
 ACTION_LIFETIME = 300
+REFUSAL = ("Ask 360i can't help with assessment answers, confidential configuration or employee ranking, "
+           "and it is switched off inside assessments.")
 
 
 class Question(BaseModel):
@@ -28,7 +31,7 @@ class Question(BaseModel):
     page: str = Field(default="/", max_length=240)
     question: str = Field(min_length=1, max_length=1200)
     scope: str = Field(pattern=r"^[a-f0-9]{64}$")
-    history: list[Annotated[str, Field(max_length=500)]] = Field(default_factory=list, max_length=4)
+    history: list[Annotated[str, Field(max_length=500)]] = Field(default_factory=list, max_length=6)
 
 
 class Confirmation(BaseModel):
@@ -60,13 +63,8 @@ def verify_scope(request, user, scope):
         raise HTTPException(409, "The workspace session changed. Reopen Ask 360i.")
 
 
-def action_user(request, scope):
-    user = active_user(request)
-    verify_scope(request, user, scope)
-    if user["role"] not in ACT_ROLES:
-        governance.record_audit(user["id"], user["role"], "ask360i_act", request.url.path, outcome="denied")
-        raise HTTPException(403, "Act is unavailable for this workspace role.")
-    return user
+def _open_link(href, label=None):
+    return {"href": href, "label": label or ("Open " + href)}
 
 
 @router.get("/context")
@@ -75,9 +73,21 @@ def context(request: Request, page: str = "/"):
     label, prompts, restricted = ask360i.page_context(user["role"], page[:240])
     facts = [] if restricted else scoped_facts(user)
     next_action = next(({"text": item["action"], "href": item["href"]} for item in facts if item["action"]), None)
-    return {"scope": session_scope(request, user), "role": user["role_label"], "page": label, "prompts": prompts,
-            "next_action": next_action, "restricted": restricted,
-            "actions": [MARK_READ, "What can Act do?"] if user["role"] in ACT_ROLES and not restricted else []}
+    actions = [] if restricted else [a.example for a in ask360i_actions.for_role(user["role"])]
+    return {"scope": session_scope(request, user), "role": user["role_label"], "page": label,
+            "prompts": list(prompts)[:3] + actions[:2] if prompts else actions[:3], "actions": actions,
+            "next_action": next_action, "restricted": restricted}
+
+
+def _prepare(request, user, scope, action, person):
+    """Checks the action and parks it in the session for the user to confirm."""
+    request.session.pop(ACTION_SESSION_KEY, None)
+    detail, payload = action.prepare(user, person)
+    token = secrets.token_urlsafe(18)
+    request.session[ACTION_SESSION_KEY] = {"token": token, "scope": scope, "expires": int(time.time()) + ACTION_LIFETIME,
+                                           "action": action.id, "payload": payload}
+    governance.record_audit(user["id"], user["role"], "ask360i_act_prepared", "/ask360i", details={"action": action.id})
+    return {"token": token, "title": action.title, "detail": detail}
 
 
 @router.post("/chat")
@@ -87,66 +97,70 @@ def chat(request: Request, body: Question):
     question = body.question.strip()
     if not question:
         raise HTTPException(422, "Enter a question.")
-    _, prompts, restricted = ask360i.page_context(user["role"], body.page)
+    page_label, prompts, restricted = ask360i.page_context(user["role"], body.page)
     if restricted or ask360i.STOP.search(question):
         governance.record_audit(user["id"], user["role"], "ask360i_chat", "/ask360i/chat", outcome="restricted")
-        return {"message": "Ask 360i cannot help with assessment answers, confidential configuration, employee ranking, "
-                           "or questions inside the assessment workspace.", "facts": []}
-    facts = scoped_facts(user)
-    history = [value[:500] for value in body.history if not ask360i.STOP.search(value)]
+        return {"message": REFUSAL, "facts": [], "ai": False}
     if prompts and question.lower().rstrip("?.!") in {"explain this page", "summarize this page"}:
         question = prompts[0]
-    results, message = ask360i.choose_facts(question, history, facts, use_model=True)
+    facts = scoped_facts(user)
+    history = [value[:500] for value in body.history if not ask360i.STOP.search(value)]
+    actions = ask360i_actions.for_role(user["role"])
+    pages = ask360i.nav(user["role"])
+
+    # A request that plainly names an action is prepared straight away (works without the model too).
+    matched = ask360i_actions.match(user["role"], question)
+    response = {"facts": [], "ai": False}
+    if matched:
+        action, person = matched
+        response["message"] = "I can do that. Check the details below and confirm."
+    else:
+        try:
+            result = ask360i.answer(role=user["role_label"], page=page_label, question=question, history=history,
+                                    facts=facts, actions=actions, pages=pages,
+                                    people=ask360i_actions.people_names(user, [a.id for a in actions]))
+            response.update(message=result["answer"] or "Here is what I found.", facts=result["facts"], ai=True)
+            action, person = result["action"], result["person"]
+            if result["open"]:
+                response["open"] = _open_link(result["open"], "Open " + pages[result["open"]])
+        except BackendAPIError:
+            response.update(message=ask360i.OFFLINE, facts=ask360i.fallback(question, facts))
+            action, person = None, None
+    if action:
+        try:
+            response["confirmation"] = _prepare(request, user, body.scope, action, person)
+        except ActionError as exc:
+            response["message"] = str(exc)
     governance.record_audit(user["id"], user["role"], "ask360i_chat", "/ask360i/chat",
-                            details={"returned_facts": len(results)})
-    return {"message": message, "facts": results}
-
-
-@router.post("/act/prepare")
-def prepare(request: Request, body: Question):
-    user = action_user(request, body.scope)
-    request.session.pop(ACTION_SESSION_KEY, None)
-    normalized = re.sub(r"\s+", " ", body.question.strip().lower()).rstrip(".!?")
-    if normalized not in ACTION_REQUESTS:
-        return {"message": "Act can mark your own recent unread notifications as read. Other tasks, including "
-                           "changes to assessments, schedules, training or employee records, are unsupported."}
-
-    unread = lifecycle_store.list_unread_notification_ids(user["id"], limit=ACTION_LIMIT)
-    if not unread:
-        return {"message": "You have no unread notifications to mark as read."}
-
-    token = secrets.token_urlsafe(18)
-    request.session[ACTION_SESSION_KEY] = {
-        "token": token, "scope": body.scope, "expires": int(time.time()) + ACTION_LIFETIME, "ids": unread,
-    }
-    governance.record_audit(user["id"], user["role"], "ask360i_act_prepared", "/notifications",
-                            details={"action": "mark_read", "count": len(unread)})
-    return {"message": "Review the action before confirming.",
-            "confirmation": {"token": token, "title": MARK_READ, "detail":
-                             f"Mark {len(unread)} of your most recent unread notifications as read. "
-                             "Notifications received after this preview are excluded."}}
+                            details={"returned_facts": len(response["facts"]), "ai": response["ai"],
+                                     "action": action.id if action else None})
+    return response
 
 
 @router.post("/act/confirm")
 def confirm(request: Request, body: Confirmation):
-    user = action_user(request, body.scope)
+    user = active_user(request)
+    verify_scope(request, user, body.scope)
     pending = request.session.get(ACTION_SESSION_KEY)
     if not pending or pending["scope"] != body.scope or not secrets.compare_digest(pending["token"], body.token):
-        raise HTTPException(410, "This action is no longer available. Prepare it again.")
+        raise HTTPException(410, "This action is no longer available. Ask again.")
     request.session.pop(ACTION_SESSION_KEY)
     if pending["expires"] <= time.time():
-        raise HTTPException(410, "This confirmation expired. Prepare it again.")
+        raise HTTPException(410, "This confirmation expired. Ask again.")
     # The session lives in a signed cookie, so popping it alone cannot stop a replayed older cookie.
     if not lifecycle_store.consume_action_token(sha256(body.token.encode()).hexdigest(), user["id"]):
-        governance.record_audit(user["id"], user["role"], "ask360i_act_replay", "/notifications", outcome="denied")
-        raise HTTPException(410, "This action is no longer available. Prepare it again.")
-
-    changed = 0
-    if body.decision == "confirm":
-        changed = lifecycle_store.mark_notifications_read(user["id"], notification_ids=pending["ids"])
-    governance.record_audit(user["id"], user["role"], "ask360i_act_" + ("executed" if body.decision == "confirm" else "cancelled"),
-                            "/notifications", details={"action": "mark_read", "changed": changed})
+        governance.record_audit(user["id"], user["role"], "ask360i_act_replay", "/ask360i", outcome="denied")
+        raise HTTPException(410, "This action is no longer available. Ask again.")
+    action = ask360i_actions.ACTIONS.get(pending.get("action"))
+    if not action or user["role"] not in action.roles:
+        raise HTTPException(403, "This action is unavailable for this workspace role.")
     if body.decision == "cancel":
-        return {"message": "Action cancelled. No notifications were changed."}
-    return {"message": f"Marked {changed} notifications as read.",
-            "unread": lifecycle_store.unread_count(user["id"])}
+        governance.record_audit(user["id"], user["role"], "ask360i_act_cancelled", "/ask360i", details={"action": action.id})
+        return {"message": "Action cancelled. Nothing was changed."}
+    try:
+        result = action.execute(user, pending["payload"])
+    except (ActionError, ValueError) as exc:
+        governance.record_audit(user["id"], user["role"], "ask360i_act_failed", "/ask360i", details={"action": action.id})
+        return {"message": str(exc) or "The action could not be completed."}
+    governance.record_audit(user["id"], user["role"], "ask360i_act_executed", "/ask360i", details={"action": action.id})
+    return result

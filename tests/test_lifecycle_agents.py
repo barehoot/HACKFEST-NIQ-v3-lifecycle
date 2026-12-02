@@ -298,3 +298,29 @@ class TestLifecycleEndpoints:
         resume = "Built reconciliation scripts in Python and pandas; advanced Excel; some C++ at university."
         assert main._keyword_hits(resume, "python, sql, c++, power query, <script>") == ["python", "c++"]
         assert main._keyword_hits(resume, None) == []
+
+    def test_ask360i_answer_keeps_only_allowed_ids(self, client, monkeypatch):
+        main = sys.modules["app.main"]
+        monkeypatch.setenv("LLM_PROVIDER", "cis")
+        monkeypatch.setenv("CIS_API_KEY", "test-key")
+        body = {"role": "Employee", "page": "Dashboard", "question": "What next?",
+                "facts": [{"id": "skills", "title": "Skills", "detail": "2 gaps", "href": "/employee/skills"}],
+                "actions": [{"id": "mark_read", "title": "Mark read"}],
+                "pages": [{"href": "/employee/skills", "label": "My Skills"}], "people": ["Emp B"]}
+        monkeypatch.setattr(main, "call_llm_json", lambda *a, **k: {
+            "answer": "Close your  two gaps.", "fact_ids": ["skills", "made_up"], "action": "delete_everything",
+            "person": "Someone Else", "open": "https://evil.example"})
+        assert client.post("/api/ask360i/answer", json=body).status_code == 401  # bearer token required
+        r = client.post("/api/ask360i/answer", json=body, headers=AUTH)
+        assert r.status_code == 200, r.text
+        assert r.json() == {"answer": "Close your two gaps.", "fact_ids": ["skills"], "action": None, "person": None, "open": None}
+        monkeypatch.setattr(main, "call_llm_json", lambda *a, **k: {
+            "answer": "Done.", "fact_ids": [], "action": "mark_read", "person": "Emp B", "open": "/employee/skills"})
+        assert client.post("/api/ask360i/answer", json=body, headers=AUTH).json()["action"] == "mark_read"
+
+        def down(*a, **k):
+            raise RuntimeError("model down")
+        monkeypatch.setattr(main, "call_llm_json", down)
+        assert client.post("/api/ask360i/answer", json=body, headers=AUTH).status_code == 503
+        monkeypatch.setenv("CIS_API_KEY", "")
+        assert client.post("/api/ask360i/answer", json=body, headers=AUTH).status_code == 503

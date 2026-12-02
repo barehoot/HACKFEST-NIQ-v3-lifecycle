@@ -1,4 +1,6 @@
 (() => {
+  // Ask 360i: one conversation that answers from the user's workspace and proposes actions the
+  // user confirms. Not rendered on assessment pages (see base.html).
   const root = document.querySelector(".ask360i");
   if (!root) return;
   const find = (selector) => root.querySelector(selector);
@@ -12,15 +14,11 @@
   const welcome = find(".ask360i-welcome");
   const scroller = find(".ask360i-scroll");
   const expand = find("[data-ask-expand]");
-  const assist = find('[data-ask-mode="assist"]');
-  const act = find('[data-ask-mode="act"]');
   const confirmation = find(".ask360i-confirmation");
   const storageKey = "talent360i.ask360i.conversation";
   const page = root.dataset.page;
   let context;
   let messages = [];
-  let actMessages = [];
-  let mode = "assist";
   let pendingAction;
   let controller;
   let loadingContext = false;
@@ -43,11 +41,11 @@
     return node;
   }
 
-  function source(href, label = "View source") {
-    if (typeof href !== "string" || !/^\/(?![\/\\])[a-z0-9/_-]+$/i.test(href)) return "";
-    const link = element("a", label);
-    link.href = href;
-    return link;
+  function link(href, label = "View source") {
+    if (typeof href !== "string" || !/^\/(?![\/\\])[a-z0-9/_?=&.-]*$/i.test(href)) return "";
+    const anchor = element("a", label);
+    anchor.href = href;
+    return anchor;
   }
 
   function icon(name) {
@@ -63,7 +61,8 @@
   }
 
   function suggestionIcon(prompt) {
-    if (/notif|approve|check/i.test(prompt)) return "check";
+    if (/notif|approve|check|mark/i.test(prompt)) return "check";
+    if (/book|start|regenerate|enrol/i.test(prompt)) return "bolt";
     if (/summar|explain|what can/i.test(prompt)) return "file";
     if (/schedule|booking|slot/i.test(prompt)) return "calendar";
     if (/skills|gap|coverage/i.test(prompt)) return "target";
@@ -74,42 +73,48 @@
   function renderSuggestions() {
     const suggestions = find(".ask360i-suggestions");
     suggestions.replaceChildren();
-    const prompts = (mode === "act" ? context?.actions : context?.prompts) || [];
-    for (const prompt of prompts) {
+    for (const prompt of context?.prompts || []) {
       const button = element("button");
       button.type = "button";
       button.append(icon(suggestionIcon(prompt)), element("span", prompt));
-      button.addEventListener("click", () => mode === "act" ? prepareAction(prompt) : submitQuestion(prompt));
+      button.addEventListener("click", () => {
+        if (prompt.endsWith("…")) {  // needs a name: let the user finish the sentence
+          input.value = prompt.slice(0, -1);
+          input.focus();
+          updateInput();
+        } else submitQuestion(prompt);
+      });
       suggestions.append(button);
     }
     const next = find(".ask360i-next");
-    next.hidden = mode === "act" || !context?.next_action;
+    next.hidden = !context?.next_action;
     if (!next.hidden) {
       next.replaceChildren(element("strong", "Suggested next step"), document.createElement("br"),
-        source(context.next_action.href, context.next_action.text));
+        link(context.next_action.href, context.next_action.text));
     }
   }
 
   function renderThread() {
     thread.replaceChildren();
-    const activeMessages = mode === "act" ? actMessages : messages;
-    welcome.hidden = mode === "assist" && activeMessages.length > 0;
-    for (const item of activeMessages) {
+    welcome.hidden = messages.length > 0;
+    for (const item of messages) {
       const article = element("article", "", "ask360i-message " + (item.role === "user" ? "user" : "assistant"));
-      article.setAttribute("aria-label", item.role === "user" ? "Your question" : "Ask 360i response");
+      article.setAttribute("aria-label", item.role === "user" ? "Your message" : "Ask 360i response");
       article.append(element("p", item.text));
       if (item.facts?.length) {
         const list = element("ul", "", "ask360i-facts");
         for (const fact of item.facts) {
           const row = element("li");
-          row.append(element("strong", fact.title), element("p", fact.detail), source(fact.href));
+          row.append(element("strong", fact.title), element("p", fact.detail), link(fact.href));
           list.append(row);
         }
         article.append(list);
       }
+      if (item.open) article.append(link(item.open.href, item.open.label));
+      if (item.role !== "user" && item.offline) article.append(element("small", "AI offline · rules-based reply", "ask360i-badge"));
       thread.append(article);
     }
-    confirmation.hidden = mode !== "act" || !pendingAction;
+    confirmation.hidden = !pendingAction;
     if (!confirmation.hidden) {
       find(".ask360i-confirm-title").textContent = pendingAction.title;
       find(".ask360i-confirm-detail").textContent = pendingAction.detail;
@@ -126,25 +131,13 @@
   function updateInput() {
     input.disabled = !context || context.restricted;
     send.disabled = input.disabled || Boolean(controller) || !input.value.trim();
-    assist.disabled = Boolean(controller);
-    act.disabled = Boolean(controller);
-    find("[data-ask-new]").disabled = mode === "act" && Boolean(controller);
     confirmation.querySelectorAll("button").forEach(button => { button.disabled = Boolean(controller); });
   }
 
-  function setMode(nextMode) {
-    if (controller || (nextMode === "act" && !context?.actions?.length)) return;
-    mode = nextMode;
-    assist.setAttribute("aria-pressed", String(mode === "assist"));
-    act.setAttribute("aria-pressed", String(mode === "act"));
-    input.value = "";
-    input.placeholder = mode === "act" ? "Describe a task to prepare…" : "Ask about your workspace…";
-    send.textContent = mode === "act" ? "Prepare" : "Send";
-    welcome.querySelector("h3").textContent = mode === "act" ? "What would you like to do?" : "How can I help you today?";
-    renderSuggestions();
+  function addMessage(message) {
+    messages = [...messages, message].slice(-16);
+    save();
     renderThread();
-    if (!context?.restricted) setStatus();
-    updateInput();
   }
 
   async function request(url, options) {
@@ -152,9 +145,7 @@
     if (response.redirected || response.status === 401 || response.status === 409) {
       context = undefined;
       messages = [];
-      actMessages = [];
       pendingAction = undefined;
-      act.hidden = true;
       removeSaved();
       renderThread();
       throw new Error("workspace");
@@ -173,14 +164,14 @@
       const breadcrumb = document.querySelector(".finance-breadcrumb")?.textContent.trim();
       const currentPage = context.page === "Workspace" ? breadcrumb || context.page : context.page;
       find(".ask360i-context").textContent = context.role + " · " + currentPage;
-      act.hidden = !context.actions?.length;
       try {
         const saved = JSON.parse(sessionStorage.getItem(storageKey) || "null");
         if (!context.restricted && saved?.scope === context.scope) messages = saved.messages.slice(-16);
         else if (saved && saved.scope !== context.scope) removeSaved();
       } catch { /* Ignore corrupt or unavailable storage. */ }
-      setMode("assist");
-      setStatus(context.restricted ? "Guidance is paused inside the assessment workspace. Return to your dashboard to continue." : "");
+      renderSuggestions();
+      renderThread();
+      setStatus(context.restricted ? "Ask 360i is off inside assessments. Return to your dashboard to continue." : "");
     } catch {
       setStatus("The assistant could not load your workspace. Reopen it or try again.", loadContext);
     } finally {
@@ -189,70 +180,17 @@
     }
   }
 
-  async function runAction(endpoint, fields, loading, applyResult) {
-    if (controller || mode !== "act" || !context?.actions?.length) return;
-    const current = new AbortController();
-    controller = current;
-    setStatus(loading);
-    updateInput();
-    try {
-      const result = await request("/ask360i/act/" + endpoint, {
-        method: "POST", signal: current.signal,
-        headers: {"Content-Type": "application/json", "X-CSRF-Token": root.dataset.csrf},
-        body: JSON.stringify({scope: context.scope, ...fields}),
-      });
-      applyResult(result);
-      actMessages = [...actMessages, {role: "assistant", text: result.message}].slice(-16);
-      renderThread();
-      setStatus();
-    } catch (error) {
-      pendingAction = undefined;
-      renderThread();
-      if (error.message === "workspace") setStatus("Your workspace session changed. Reload this page to continue.");
-      else if (error.message === "expired") setStatus("This action expired or was already closed. Prepare it again.");
-      else setStatus(endpoint === "confirm"
-        ? "Could not verify the result. Check Notifications before trying again."
-        : "The action could not be prepared. Try again.");
-    } finally {
-      controller = undefined;
-      updateInput();
-    }
-  }
-
-  function prepareAction(question) {
-    if (controller || !context?.actions?.length || !question.trim()) return;
-    pendingAction = undefined;
-    actMessages = [...actMessages, {role: "user", text: question}].slice(-16);
-    input.value = "";
-    renderThread();
-    runAction("prepare", {page, question}, "Preparing action…", (result) => { pendingAction = result.confirmation; });
-  }
-
-  function confirmAction(decision) {
-    if (!pendingAction) return;
-    runAction("confirm", {token: pendingAction.token, decision}, decision === "confirm" ? "Applying confirmed action…" : "Cancelling action…", (result) => {
-      pendingAction = undefined;
-      if (typeof result.unread !== "number") return;
-      const notification = document.querySelector(".top-bell");
-      if (!notification) return;
-      const badge = notification.querySelector(".dot");
-      if (!result.unread) badge?.remove();
-      else if (badge) badge.textContent = result.unread < 100 ? result.unread : "99+";
-      notification.setAttribute("aria-label", result.unread ? "Notifications: " + result.unread + " unread" : "Notifications");
-    });
-  }
-
   async function submitQuestion(question, repeat = false) {
     if (!context || context.restricted || controller || !question.trim()) return;
-    const history = (repeat ? messages.slice(0, -1) : messages).filter(item => item.role === "user").slice(-4)
-      .map(item => item.text.slice(0, 500));
+    const history = (repeat ? messages.slice(0, -1) : messages).slice(-6)
+      .map(item => (item.role === "user" ? "User: " : "Ask 360i: ") + item.text).map(text => text.slice(0, 500));
     if (!repeat) {
-      messages = [...messages, {role: "user", text: question}].slice(-16);
       input.value = "";
-      save();
+      addMessage({role: "user", text: question});
     }
+    pendingAction = undefined;
     renderThread();
-    setStatus("Checking your workspace…");
+    setStatus("Thinking…");
     const current = new AbortController();
     controller = current;
     updateInput();
@@ -263,20 +201,57 @@
         body: JSON.stringify({page, question, history, scope: context.scope}),
       });
       if (controller !== current) return;
-      messages = [...messages, {role: "assistant", text: result.message, facts: result.facts}].slice(-16);
-      save();
-      renderThread();
+      pendingAction = result.confirmation;
+      addMessage({role: "assistant", text: result.message, facts: result.facts, open: result.open,
+                  offline: result.ai === false && !result.confirmation && result.facts?.length > 0});
       setStatus();
     } catch (error) {
       if (controller !== current) return;
       if (error.message === "workspace") setStatus("Your workspace session changed. Reload this page to continue.");
-      else setStatus("The assistant could not answer this question. Try again.", () => submitQuestion(question, true));
+      else setStatus("The assistant could not answer this. Try again.", () => submitQuestion(question, true));
     } finally {
       if (controller === current) {
         controller = undefined;
         updateInput();
       }
     }
+  }
+
+  async function confirmAction(decision) {
+    if (!pendingAction || controller) return;
+    const current = new AbortController();
+    controller = current;
+    setStatus(decision === "confirm" ? "Working on it…" : "Cancelling…");
+    updateInput();
+    try {
+      const result = await request("/ask360i/act/confirm", {
+        method: "POST", signal: current.signal,
+        headers: {"Content-Type": "application/json", "X-CSRF-Token": root.dataset.csrf},
+        body: JSON.stringify({scope: context.scope, token: pendingAction.token, decision}),
+      });
+      pendingAction = undefined;
+      addMessage({role: "assistant", text: result.message, open: result.open});
+      if (typeof result.unread === "number") updateBell(result.unread);
+      setStatus();
+    } catch (error) {
+      pendingAction = undefined;
+      renderThread();
+      if (error.message === "workspace") setStatus("Your workspace session changed. Reload this page to continue.");
+      else if (error.message === "expired") setStatus("This action expired or was already closed. Ask again.");
+      else setStatus("Could not confirm the result. Check the page before trying again.");
+    } finally {
+      controller = undefined;
+      updateInput();
+    }
+  }
+
+  function updateBell(unread) {
+    const notification = document.querySelector(".top-bell");
+    if (!notification) return;
+    const badge = notification.querySelector(".dot");
+    if (!unread) badge?.remove();
+    else if (badge) badge.textContent = unread < 100 ? unread : "99+";
+    notification.setAttribute("aria-label", unread ? "Notifications: " + unread + " unread" : "Notifications");
   }
 
   root.querySelectorAll("[data-ask-open]").forEach((button) => button.addEventListener("click", () => {
@@ -294,21 +269,11 @@
     expand.title = label;
   });
   find("[data-ask-new]").addEventListener("click", () => {
-    if (mode === "act") {
-      if (pendingAction) {
-        confirmAction("cancel");
-        return;
-      }
-      actMessages = [];
-      input.value = "";
-      renderThread();
-      setStatus();
-      updateInput();
-      return;
-    }
+    // An unconfirmed action is simply dropped: nothing ran, and its token expires on the server.
     controller?.abort();
     controller = undefined;
     messages = [];
+    pendingAction = undefined;
     input.value = "";
     removeSaved();
     renderThread();
@@ -317,11 +282,14 @@
   });
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    if (mode === "act") prepareAction(input.value.trim());
-    else submitQuestion(input.value.trim());
+    submitQuestion(input.value.trim());
   });
-  assist.addEventListener("click", () => setMode("assist"));
-  act.addEventListener("click", () => setMode("act"));
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      submitQuestion(input.value.trim());
+    }
+  });
   find("[data-ask-confirm]").addEventListener("click", () => confirmAction("confirm"));
   find("[data-ask-cancel]").addEventListener("click", () => confirmAction("cancel"));
   input.addEventListener("input", updateInput);

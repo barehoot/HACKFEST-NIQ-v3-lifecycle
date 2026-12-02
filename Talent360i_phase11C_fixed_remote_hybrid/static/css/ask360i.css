@@ -130,7 +130,9 @@
 .ask360i-facts { display: grid; gap: 8px; margin: 8px 0 0; padding: 0; list-style: none; }
 .ask360i-facts li { padding-top: 7px; border-top: 1px solid var(--workspace-line); }
 .ask360i-facts a { display: inline-block; margin-top: 3px; font-size: 11px; }
-.ask360i-confirmation { margin-top: 10px; padding: 10px; border: 1px solid #bfd5ef; border-radius: 8px; background: #eef5ff; }
+.ask360i-message > a { display: inline-block; margin-top: 6px; font-weight: 600; }
+.ask360i-badge { display: block; margin-top: 6px; color: var(--workspace-muted); font-size: 10.5px; }
+.ask360i-confirmation {margin-top: 10px; padding: 10px; border: 1px solid #bfd5ef; border-radius: 8px; background: #eef5ff; }
 .ask360i-confirmation p { margin: 4px 0 8px; }
 .ask360i-confirm-controls { display: flex; gap: 6px; }
 .ask360i-confirm-controls button { padding: 5px 9px; border: 1px solid #bfd5ef; border-radius: 6px; background: #fff; color: var(--workspace-ink); }

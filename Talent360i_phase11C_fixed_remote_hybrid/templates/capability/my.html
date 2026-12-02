@@ -1,8 +1,8 @@
-{% extends 'base.html' %}{% block title %}My Capability{% endblock %}{% block breadcrumb %}Capability / Mine{% endblock %}
+{% extends 'base.html' %}{% block title %}My Capability Assessments{% endblock %}{% block breadcrumb %}Skills & capabilities / My assessments{% endblock %}
 {% block content %}
-<div class="page-heading"><div><p class="eyebrow">GDO CAPABILITY FRAMEWORK</p><h1>My capability</h1>
-  <p>12 competencies, scored 1-3-5 against your band's expected level. You're <b>ready for a band</b> when every DEEP skill scores 3+, no other skill scores 1, and the C3 Responsible-AI gate is passed.{% if band %} Your band: <b>{{ band }}</b>.{% endif %}</p></div>
-  <a class="btn-ghost" href="/cap/framework">The framework &amp; bands →</a></div>
+<div class="page-heading"><div><p class="eyebrow">SKILLS &amp; CAPABILITIES</p><h1>My capability assessments</h1>
+  <p>Your skills are assessed through the 12 competencies, scored 1-3-5 against your grade's expected level. You're <b>ready for a grade</b> when every DEEP skill scores 3+, no other skill scores 1, and the C3 Responsible-AI gate is passed.{% if band %} Your grade: <b>{{ band }}</b>.{% endif %}</p></div>
+  <a class="btn-ghost" href="{{ '/employee/skills' if current_user.role == 'employee' else '/cap/framework' }}">{{ 'My skills & capabilities →' if current_user.role == 'employee' else 'The framework & grades →' }}</a></div>
 {% if notice %}<div class="flash ok" role="status">{{ notice }}</div>{% endif %}
 
 <section class="lc-section lc-card">

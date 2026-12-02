@@ -17,7 +17,8 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from services import (api_client, auth, capability_store, coding, db, engagement, insights, integrity, licence, lifecycle_store,
+from services import capability as capability_service
+from services import (api_client, auth, capability_store, capability_taxonomy, coding, db, engagement, insights, integrity, licence, lifecycle_store,
                       performance, probation, progression, question_bank, role_grants, schedule, security, tni)
 from services.backend_api import BackendAPIError
 from domain import demo_data, frameworks, a4_evidence, governance
@@ -437,8 +438,20 @@ def employee_skills(request: Request, status: str = "All", user: dict = Depends(
         skills = [s for s in profile["skills"] if status == "All" or s["status"] == status]
         nomination = next(iter(db.list_nominations(user_ids=[uid])), None)
         return render(request, "employee/skills.html", tni=profile, skills=skills, selected_status=status,
-                      career=progression.readiness(uid), nomination=nomination)
-    return render(request, "employee/skills.html", tni=None, skills=api_client.get_employee_skills(uid, status), summary=api_client.get_skill_summary(uid), selected_status=status)
+                      career=progression.readiness(uid), nomination=nomination, **_capability_view(uid))
+    return render(request, "employee/skills.html", tni=None, skills=api_client.get_employee_skills(uid, status), summary=api_client.get_skill_summary(uid), selected_status=status, **_capability_view(uid))
+
+
+def _capability_view(uid: str) -> dict:
+    """Skills and capabilities are one view: the competency scores and band shown beside the skills."""
+    try:
+        capability_store.require_framework()
+        scores = capability_service.competency_scores(uid)
+        band = capability_store.get_band(uid)
+    except (sqlite3.Error, capability_store.CapabilityError):
+        scores, band = None, None
+    return {"cap_scores": scores, "cap_band": band, "pillars": capability_taxonomy.PILLARS,
+            "comp_names": capability_taxonomy.NAMES}
 
 
 @app.get("/employee/assessments")

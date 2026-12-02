@@ -979,6 +979,31 @@ def _latest_cycles(user_ids) -> dict[str, dict]:
     return out
 
 
+def competency_scores(user_id: str) -> dict | None:
+    """One person's competency scores from their newest decided (else open) cycle, keyed by comp_id:
+    {"cycle", "verdict", "rows": {comp_id: {"score", "expected_level", "depth", "passed"}}}. A
+    competency's score is its lowest skill score; None while any of its skills is unscored."""
+    cycle = _latest_cycles([user_id]).get(user_id)
+    if not cycle:
+        return None
+    if cycle["status"] == "decided" and cycle.get("verdict_json"):
+        data = json.loads(cycle["verdict_json"])
+    else:
+        try:
+            data = band_readiness(cycle["cap_cycle_id"]).to_dict()
+        except CapabilityError:
+            return None
+    by_comp: dict[str, list] = {}
+    for s in data.get("skills", []):
+        by_comp.setdefault(s["comp_id"], []).append(s)
+    rows = {}
+    for comp_id, skills in by_comp.items():
+        scores = [s["score"] for s in skills]
+        rows[comp_id] = {"score": None if None in scores else min(scores), "expected_level": skills[0]["expected_level"],
+                         "depth": skills[0]["depth"], "passed": all(s["passed"] for s in skills)}
+    return {"cycle": cycle, "verdict": verdict_text(data) if cycle["status"] == "decided" else None, "rows": rows}
+
+
 def team_heatmap(manager_id: str | None, dept_id: str | None, band_filter: str | None = None) -> dict:
     fw = store.require_framework()
     comps = store.competencies(fw["framework_id"])

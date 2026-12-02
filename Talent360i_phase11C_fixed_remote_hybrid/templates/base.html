@@ -13,7 +13,8 @@
   <link rel="stylesheet" href="{{ url_for('static', path='css/lifecycle.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', path='css/workspace.css') }}">
   <script src="{{ url_for('static', path='js/workspace-sidebar.js') }}"></script>
-  {% if current_user and current_user.role in ('employee', 'sme', 'scheduler', 'manager', 'leader', 'admin') %}
+  {% set show_assistant = current_user and current_user.role in ('employee', 'sme', 'scheduler', 'manager', 'leader', 'hr', 'admin') and not assistant_hidden(request.url.path) %}
+  {% if show_assistant %}
   <link rel="stylesheet" href="{{ url_for('static', path='css/ask360i.css') }}">
   <script defer src="{{ url_for('static', path='js/ask360i.js') }}"></script>
   {% endif %}
@@ -95,7 +96,8 @@
 <script src="{{ url_for('static', path='js/tni.js') }}"></script>
 <script src="{{ url_for('static', path='js/lifecycle.js') }}"></script>
 {% block page_scripts %}{% endblock %}
-{% if current_user and current_user.role in ('employee', 'sme', 'scheduler', 'manager', 'leader', 'admin') %}
+{# Not on proctored assessment pages: no assistant while a test, interview or work task is open. #}
+{% if show_assistant %}
   {% include 'partials/ask360i.html' %}
 {% endif %}
 </body>

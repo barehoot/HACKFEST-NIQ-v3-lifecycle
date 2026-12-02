@@ -26,6 +26,15 @@ templates.env.filters["pillar_of"] = capability_taxonomy.pillar_of
 templates.env.filters["cap_group"] = capability_taxonomy.group
 
 
+def _assistant_hidden(path: str) -> bool:
+    """Ask 360i is not rendered on proctored assessment pages (the API refuses there too)."""
+    from services import ask360i  # lazy: ask360i pulls in the reporting services
+    return ask360i.in_assessment(path)
+
+
+templates.env.globals["assistant_hidden"] = _assistant_hidden
+
+
 def _unread(user: dict | None) -> int:
     if not user:
         return 0

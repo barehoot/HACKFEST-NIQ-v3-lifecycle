@@ -25,14 +25,6 @@
     </header>
     <div class="ask360i-context-bar">
       <p class="ask360i-context" aria-live="polite"></p>
-      <div class="ask360i-modes" role="group" aria-label="Assistant mode">
-        <button type="button" data-ask-mode="assist" aria-pressed="true" title="Analyze, explain, summarize and recommend">
-          {{ icon('generate') }}<span>Assist</span>
-        </button>
-        <button type="button" data-ask-mode="act" aria-pressed="false" title="Prepare and confirm authorized tasks" hidden>
-          {{ icon('bolt') }}<span>Act</span>
-        </button>
-      </div>
     </div>
     <div class="ask360i-scroll">
       <section class="ask360i-welcome">
@@ -54,9 +46,9 @@
     </div>
     <form class="ask360i-input">
       <label class="visually-hidden" for="ask360i-question">Ask a question</label>
-      <textarea id="ask360i-question" rows="2" maxlength="1200" required placeholder="Ask about your workspace…"></textarea>
+      <textarea id="ask360i-question" rows="2" maxlength="1200" required placeholder="Ask a question or ask me to do something…"></textarea>
       <button type="submit" disabled>Send</button>
     </form>
-    <p class="ask360i-footer">AI-assisted guidance · Human-led decisions</p>
+    <p class="ask360i-footer">AI answers from your own workspace · Actions run only after you confirm · Off during assessments</p>
   </dialog>
 </div>

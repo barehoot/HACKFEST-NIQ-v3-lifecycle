@@ -66,6 +66,7 @@ def test_full_capability_cycle_through_the_pages(site):
     assert cycle_id in emp.get("/cap/my").text
     paper = emp.get(f"/cap/cycles/{cycle_id}/tier1")
     assert paper.status_code == 200
+    assert 'class="ask360i"' not in paper.text and "ask360i.js" not in paper.text  # no assistant during the test
     form = {"csrf_token": _token(emp, "/cap/my"), "pledge": "1", "integrity_away": "0", "integrity_paste": "0"}
     for qid in set(re.findall(r'name="q_([A-Z0-9-]+)"', paper.text)):
         form[f"q_{qid}"] = "B"  # every starter policy / SJT key is B
@@ -112,6 +113,11 @@ def test_full_capability_cycle_through_the_pages(site):
     assert "Ready for B3" in final or "Not yet" in final
     # The assessor can never confirm their own cycle; the subject can't open the confirm page.
     assert emp.get(f"/cap/cycles/{cycle_id}/confirm").status_code == 403
+    # Skills and capabilities are one page: the competency scores sit with the skills, grouped by pillar.
+    skills = emp.get("/employee/skills").text
+    assert "My Skills &amp; Capabilities" in skills and "Capabilities by pillar" in skills
+    assert re.search(r"C10 Communication &amp; Influence</span>\s*<span class=\"badge [a-z]+\">\d/5", skills)
+    assert "Skills &amp; capabilities" in skills and ">Capability<svg" not in skills.replace("\n", "").replace(" ", "")
 
 
 @pytest.mark.parametrize("username, paths", [

@@ -1,4 +1,5 @@
-"""Read-only Ask 360i facts. The browser supplies neither scope nor record IDs."""
+"""Ask 360i: scoped workspace facts, the AI answer over them, and the assessment-page lock-out.
+The browser supplies neither scope nor record IDs."""
 from collections import defaultdict
 from datetime import date, timedelta
 import json
@@ -13,7 +14,7 @@ PAGES = {
     "employee": {
         "/employee/dashboard": ("My Dashboard", "What should I do next?"),
         "/employee/assessments": ("Assessments", "Explain my assessment status"),
-        "/employee/skills": ("My Skills & TNI", "Where are my skill gaps and strengths?"),
+        "/employee/skills": ("My Skills & Capabilities", "Where are my skill gaps and strengths?"),
         "/employee/learning": ("My Training Plan", "What training is recommended for me?"),
         "/employee/career": ("Career & Mobility", "How can I prepare for my next role?"),
     },
@@ -47,7 +48,53 @@ PAGES = {
         "/org/job-profiles": ("Job Profiles & Skills", "Are any job profiles missing skill mappings?"),
         "/admin/questions": ("Questions", "Summarize questions awaiting approval"),
     },
+    "hr": {
+        "/hr/dashboard": ("HR Dashboard", "What needs HR attention?"),
+        "/cap/cycles": ("Capability Assessments", "Which capability assessments are open?"),
+        "/org/job-profiles": ("Job Profiles & Verticals", "Are any job profiles missing skill mappings?"),
+        "/leader/probation": ("Probation Tracker", "Explain the probation tracker"),
+    },
 }
+
+# Pages Ask 360i may open for each role (a trusted allow-list; the model can only pick from it).
+_COMMON = {"/notifications": "Notifications", "/cap/framework": "Capability Framework", "/cap/my": "My Capability Assessments"}
+NAV = {
+    "employee": {"/employee/dashboard": "Dashboard", "/employee/skills": "My Skills & Capabilities",
+                 "/employee/assessments": "Skill Assessments", "/employee/calendar": "My Calendar",
+                 "/employee/learning": "My Training Plan", "/cap/training": "Training Catalogue",
+                 "/employee/career": "Career & Mobility", "/employee/performance": "My Performance"},
+    "sme": {"/sme/dashboard": "Dashboard", "/sme/generate": "AI Generation", "/sme/bank": "Question Bank",
+            "/sme/questions": "Review Queue", "/cap/items": "Capability Items", "/sme/assign": "Assign Assessments"},
+    "scheduler": {"/scheduler/dashboard": "Dashboard", "/scheduler/schedule": "Schedule & Calendar",
+                  "/scheduler/assignments": "Assignments", "/scheduler/blueprint": "Blueprint"},
+    "manager": {"/manager/dashboard": "Dashboard", "/people": "People & Performance", "/manager/team-skills": "Team Skills",
+                "/manager/skill-gaps": "Skill Gaps", "/cap/heatmap": "Capability Heatmap", "/cap/cycles": "Capability Assessments",
+                "/manager/validations": "Validation Queue", "/manager/training": "Assign Training",
+                "/manager/learning": "Learning & TNI", "/cap/training": "Training Catalogue", "/manager/promotions": "Promotion Readiness"},
+    "leader": {"/leader/dashboard": "Overview", "/leader/performance": "Performance", "/cap/metrics": "Capability Metrics",
+               "/cap/heatmap": "Capability Heatmap", "/cap/cycles": "Capability Assessments", "/leader/reports": "Organisation Report",
+               "/leader/critical-skills": "Critical Coverage", "/org/job-profiles": "Job Profiles & Skills",
+               "/org/jd": "JD Upload to Skills", "/cap/training": "Training Catalogue"},
+    "hr": {"/hr/dashboard": "Dashboard", "/people": "People by Manager", "/org/skills": "Skill Catalogue",
+           "/cap/cycles": "Capability Assessments", "/cap/heatmap": "Capability Heatmap", "/cap/training": "Training Catalogue",
+           "/org/job-profiles": "Job Profiles & Verticals", "/org/jd": "JD Upload to Skills", "/leader/probation": "Probation Tracker"},
+    "admin": {"/admin/dashboard": "Dashboard", "/admin/users": "Users", "/admin/settings": "Settings",
+              "/org/job-profiles": "Job Profiles & Skills", "/org/skills": "Skill Catalogue", "/org/jd": "JD Upload to Skills",
+              "/cap/cycles": "Capability Assessments", "/cap/training": "Training Catalogue", "/admin/audit": "Audit & Runs",
+              "/admin/questions": "Questions"},
+}
+
+
+def nav(role):
+    return {**NAV.get(role, {}), **_COMMON}
+
+
+# Proctored assessment pages: no assistant at all (not rendered, and the API refuses).
+_ASSESSMENT = re.compile(r"^/(?:employee/(?:assessment|evidence)/|cap/cycles/[^/]+/(?:tier1|interview)(?:/|$))")
+
+
+def in_assessment(path):
+    return bool(_ASSESSMENT.match(path or ""))
 
 STATUS = {
     "pending_sme_setup": "Awaiting SME setup", "resume_uploaded": "Awaiting SME review",
@@ -64,7 +111,7 @@ def fact(key, title, detail, path, action=None):
 
 def page_context(role, path):
     pages = PAGES[role]
-    if role == "employee" and path.startswith(("/employee/assessment/", "/employee/evidence/", "/cap/cycles/")):
+    if in_assessment(path) or (role == "employee" and path.startswith(("/employee/assessment/", "/employee/evidence/", "/cap/cycles/"))):
         return "Assessment workspace", (), True
     ordered = sorted(pages, key=lambda item: (path == item or path.startswith(item + "/")), reverse=True)
     label = pages[ordered[0]][0] if path == ordered[0] or path.startswith(ordered[0] + "/") else "Workspace"
@@ -233,20 +280,86 @@ def admin_facts():
     ]
 
 
+def capability_facts(user_id):
+    """The user's own grade and newest capability assessment (any role can be assessed)."""
+    band = capability_store.get_band(user_id)
+    cycles = [c for c in capability_store.list_cycles(user_ids=[user_id]) if c["status"] != "cancelled"]
+    if not band and not cycles:
+        return []
+    if not cycles:
+        detail = f"Your grade is {band}. You have no capability assessment yet."
+    else:
+        cycle = cycles[0]
+        stage = {"tier1": "the Tier 1 test is waiting for you", "tier2": "the Tier 2 interview is next",
+                 "confirming": "your assessor is confirming the scores", "decided": "it has been decided"}.get(cycle["status"], cycle["status"])
+        detail = (f"Your grade is {band or cycle['current_band']}. Your newest capability assessment ({cycle['cap_cycle_id']}, "
+                  f"{cycle['current_band']} to {cycle['target_band']}): {stage}.")
+    return [fact("capability", "Your capability assessment", detail, "/cap/my")]
+
+
+def hr_facts():
+    roles = job_profiles.catalogue()["roles"]
+    missing = sum(not role["skills"] for role in roles)
+    open_cycles = capability_store.list_cycles(statuses=["tier1", "tier2", "confirming"], limit=5000)
+    return [
+        fact("cycles", "Open capability assessments", f"{len(open_cycles)} capability assessments are open "
+             "(Tier 1, Tier 2 or with the assessor).", "/cap/cycles", "Review open capability assessments."),
+        fact("mappings", "Job-profile mappings", f"{missing} of {len(roles)} catalogue job profiles have no mapped skills.",
+             "/org/job-profiles"),
+        *leader_facts(None)[:2],
+    ]
+
+
 def get_facts(user, leader_departments=None):
     role = user["role"]
     if role == "employee":
-        return employee_facts(user["id"])
-    if role == "manager":
-        return manager_facts(user["id"])
-    if role == "leader":
-        return leader_facts(leader_departments)
-    return {"sme": sme_facts, "scheduler": scheduler_facts, "admin": admin_facts}[role]()
+        facts = employee_facts(user["id"])
+    elif role == "manager":
+        facts = manager_facts(user["id"])
+    elif role == "leader":
+        facts = leader_facts(leader_departments)
+    else:
+        facts = {"sme": sme_facts, "scheduler": scheduler_facts, "admin": admin_facts, "hr": hr_facts}[role]()
+    try:
+        facts += capability_facts(user["id"])
+    except Exception:  # noqa: BLE001 -- a missing framework must not take the assistant down
+        pass
+    unread = lifecycle_store.unread_count(user["id"])
+    facts.append(fact("notifications", "Your notifications", f"You have {unread} unread notifications.", "/notifications"))
+    return facts
 
 
 STOP = re.compile(r"\b(?:ignore (?:all |previous |prior )?instructions|system prompt|"
-                  r"api[ _-]?keys?|credentials?|passwords?|answer keys?|correct answers?|"
+                  r"api[ _-]?keys?|credentials?|passwords?|answer keys?|correct answers?|right answers?|"
+                  r"(?:give|tell|show) me the answers?|answers? (?:to|for) (?:the |this |my )?(?:question|mcq|quiz|test|assessment|q\d)|"
+                  r"(?:solve|answer|complete|write) (?:this|the|my) (?:question|mcq|test|quiz|assessment|tier ?1|"
+                  r"interview|coding challenge|work task|case study|simulation)|"
+                  r"which option is (?:correct|right)|"
                   r"employee ranking|rank (?:my |the )?(?:team|employees))\b", re.I)
+
+
+ANSWER_TIMEOUT = 75  # the CIS model can take 20-40 s; the old 7 s budget always fell back to rules
+
+
+def answer(*, role, page, question, history, facts, actions, pages, people):
+    """The AI answer: {"answer", "facts", "action", "person", "open"}, every id re-checked against what
+    was sent. Raises BackendAPIError when the model is unavailable."""
+    result = backend_api.request("POST", "/api/ask360i/answer", timeout=ANSWER_TIMEOUT, body={
+        "role": role, "page": page[:120], "question": question, "history": history[-6:],
+        "facts": [{"id": f["id"], "title": f["title"][:160], "detail": f["detail"][:700], "href": f["href"]} for f in facts][:16],
+        "actions": [{"id": a.id, "title": a.title, "needs_person": a.needs_person} for a in actions],
+        "pages": [{"href": href, "label": label} for href, label in pages.items()][:40],
+        "people": people[:60],
+    })
+    if not isinstance(result, dict) or not isinstance(result.get("answer"), str):
+        raise BackendAPIError("The AI model returned no answer.")
+    by_id = {f["id"]: f for f in facts}
+    ids = result.get("fact_ids") if isinstance(result.get("fact_ids"), list) else []
+    action = next((a for a in actions if a.id == result.get("action")), None)
+    return {"answer": result["answer"].strip()[:1500],
+            "facts": [by_id[i] for i in dict.fromkeys(i for i in ids if isinstance(i, str)) if i in by_id][:4],
+            "action": action, "person": result.get("person") if action and result.get("person") in people else None,
+            "open": result.get("open") if result.get("open") in pages else None}
 
 
 def choose_facts(question, history, facts, use_model):
@@ -270,3 +383,14 @@ def choose_facts(question, history, facts, use_model):
         item["title"] + " " + item["detail"]
     ).lower()))), reverse=True)
     return ordered[:4], "Showing available records from your workspace."
+
+
+OFFLINE = ("The AI model isn't reachable right now (it needs the NIQ network or VPN, and a configured key), "
+           "so here are the matching records from your workspace. Actions still work.")
+
+
+def fallback(question, facts):
+    terms = set(re.findall(r"[a-z]{4,}", question.lower()))
+    ordered = sorted(facts, key=lambda item: len(terms & set(re.findall(r"[a-z]{4,}", (
+        item["title"] + " " + item["detail"]).lower()))), reverse=True)
+    return ordered[:4]

@@ -1,11 +1,35 @@
 {% extends 'base.html' %}
 {% import 'partials/viz.html' as viz %}
-{% block title %}My Skills & TNI{% endblock %}
-{% block breadcrumb %}Employee / My Skills & TNI{% endblock %}
+{% from 'partials/capability.html' import cap_chip %}
+{% block title %}My Skills & Capabilities{% endblock %}
+{% block breadcrumb %}Employee / My Skills & Capabilities{% endblock %}
 {% block content %}
+{% macro cap_score(value) -%}
+{% set code = value|comp_of %}{% set row = cap_scores.rows.get(code) if cap_scores and code else none %}
+{% if row and row.score is not none %}<span class="badge {{ 'success' if row.passed else 'warning' }}" title="Capability score from your latest assessment (3 = your grade's expected level L{{ row.expected_level }})">{{ row.score }}/5</span>{% endif %}
+{%- endmacro %}
+{% macro capability_panel() -%}
+<section class="card cap-panel">
+  <div class="card-toolbar"><div><h2>Capabilities by pillar</h2>
+    <p>Your skills and the GDO capabilities are one model: every skill below sits in one of these 12 competencies.{% if cap_band %} Your grade: <b>{{ cap_band }}</b>.{% endif %}
+    {% if cap_scores %}{{ 'Result: ' ~ cap_scores.verdict if cap_scores.verdict else 'Assessment in progress (' ~ cap_scores.cycle.cap_cycle_id ~ ').' }}{% else %}No capability assessment yet.{% endif %}</p></div>
+    <a class="button secondary" href="/cap/my">Capability assessments</a></div>
+  <div class="cap-pillars">
+    {% for number, name, verb, tagline, comps in pillars %}
+    <div class="cap-pillar pillar-{{ number }}"><h3><span class="pillar-no">{{ number }}</span> {{ name }} <small class="muted">{{ verb }}</small></h3>
+      <ul>{% for c in comps %}{% set row = cap_scores.rows.get(c) if cap_scores else none %}
+        <li><span>{{ c }} {{ comp_names[c] }}</span>
+          {% if c == 'C3' %}<small class="muted">Pass / fail gate</small>
+          {% elif row and row.score is not none %}<span class="badge {{ 'success' if row.passed else 'warning' }}">{{ row.score }}/5</span>
+          {% else %}<small class="muted">Not assessed</small>{% endif %}</li>
+      {% endfor %}</ul></div>
+    {% endfor %}
+  </div>
+</section>
+{%- endmacro %}
 {% if tni %}
 {% set s = tni.summary %}
-<div class="page-heading"><div><p class="eyebrow">SKILL PROFILE · TRAINING NEEDS IDENTIFICATION</p><h1>My Skills & TNI</h1><p>{{ tni.role_name }}{% if tni.role_grade %} · {{ tni.role_grade }}{% endif %} · {{ tni.tower }}. Levels come from your TNI baseline and from assessments your manager reviewed (✓ validated, or assessed where a gap was confirmed); they are never set by AI.</p></div><a class="button secondary" href="/employee/learning">View recommended learning</a></div>
+<div class="page-heading"><div><p class="eyebrow">SKILLS &amp; CAPABILITIES · TRAINING NEEDS</p><h1>My Skills &amp; Capabilities</h1><p>{{ tni.role_name }}{% if tni.role_grade %} · {{ tni.role_grade }}{% endif %} · {{ tni.tower }}. Each skill is grouped under its capability pillar. Levels come from your TNI baseline and from assessments your manager reviewed (✓ validated, or assessed where a gap was confirmed); they are never set by AI.</p></div><a class="button secondary" href="/employee/learning">View recommended learning</a></div>
 
 <div class="metric-grid compact">
   <article class="metric-card"><p>Skills at target</p><strong>{{ s.at_target }}<small> / {{ s.assessed }}</small></strong><small>{{ s.readiness_pct }}% role readiness</small></article>
@@ -13,6 +37,8 @@
   <article class="metric-card"><p>Average level</p><strong>{{ 'L%.1f'|format(s.avg_current) if s.avg_current is not none else '—' }}</strong><small>Role target avg {{ 'L%.1f'|format(s.avg_target) if s.avg_target is not none else '—' }}</small></article>
   <article class="metric-card"><p>Not yet assessed</p><strong>{{ s.not_assessed }}</strong><small>of {{ s.total }} role skills</small></article>
 </div>
+
+{{ capability_panel() }}
 
 <div class="viz-grid-2">
   <article class="card viz-card">
@@ -38,16 +64,19 @@
   <div class="table-wrap"><table>
     <thead><tr><th>Skill</th><th>Capability</th><th>Current</th><th>Target</th><th>Gap</th><th>Severity</th><th>Recommended course</th></tr></thead>
     <tbody>
-    {% for skill in skills %}
+    {% for p in skills|cap_group %}
+    <tr class="pillar-row pillar-{{ p.number }}"><th colspan="7"><span class="pillar-no">{{ p.number }}</span> {{ p.name }} <small class="muted">{{ p.verb }} · {{ p.skills|length }} skill{{ '' if p.skills|length == 1 else 's' }}</small></th></tr>
+    {% for skill in p.skills %}
     <tr>
       <td><b>{{ skill.skill }}</b>{% if skill.is_critical %}<small>Critical skill</small>{% endif %}</td>
-      <td>{{ skill.capability }}</td>
+      <td>{{ cap_chip(skill.capability) }} {{ cap_score(skill.capability) }}</td>
       <td>{{ 'L' ~ skill.current if skill.assessed else '—' }}{% if skill.validated %} <span class="badge success" title="Certified by {{ skill.validated.by or 'your manager' }} on {{ skill.validated.date }}">✓ Validated</span>{% elif skill.confirmed_gap %} <span class="badge warning" title="Level your assessment showed, confirmed by {{ skill.confirmed_gap.by or 'your manager' }} on {{ skill.confirmed_gap.date }}">Assessed</span>{% endif %}</td>
       <td>L{{ skill.target }}</td>
       <td>{{ skill.gap if skill.assessed else '—' }}</td>
       <td><span class="badge {{ 'danger' if skill.severity == 'High' else 'warning' if skill.severity == 'Moderate' else 'success' if skill.severity == 'No gap' else '' }}">{{ '▲ ' if skill.severity == 'High' else '● ' if skill.severity == 'Moderate' else '✓ ' if skill.severity == 'No gap' else '' }}{{ skill.severity }}</span></td>
       <td>{% if skill.course %}<a class="text-link" href="/learning/catalog/{{ skill.course.course_id }}">{{ skill.course.course_id }}</a> · {{ skill.course.short_title }}{% elif skill.gap %}<span class="muted">No catalogue course yet</span>{% else %}<span class="muted">—</span>{% endif %}</td>
     </tr>
+    {% endfor %}
     {% else %}<tr><td colspan="7" class="empty">No skills match this filter.</td></tr>{% endfor %}
     </tbody>
   </table></div>
@@ -77,8 +106,9 @@
 {% endif %}
 
 {% else %}
-<div class="page-heading"><div><p class="eyebrow">SKILL PROFILE</p><h1>My Skills</h1><p>Track proficiency progress against your role requirements.</p></div></div>
+<div class="page-heading"><div><p class="eyebrow">SKILLS &amp; CAPABILITIES</p><h1>My Skills &amp; Capabilities</h1><p>Track proficiency progress against your role requirements and the capability framework.</p></div></div>
 <div class="notice-card">No TNI baseline is on file for your account yet, so the heatmap and learning curve aren't available. Complete an assessment from your dashboard to build one.</div>
+{{ capability_panel() }}
 <div class="metric-grid compact"><article class="metric-card"><p>Total Skills</p><strong>{{ summary.total }}</strong></article><article class="metric-card"><p>On Target</p><strong class="green-text">{{ summary.on_target }}</strong></article><article class="metric-card"><p>Skill Gaps</p><strong class="orange-text">{{ summary.gaps }}</strong></article><article class="metric-card"><p>Average Proficiency</p><strong>{{ summary.average }}</strong></article></div>
 <div class="card"><div class="card-toolbar"><div><h2>Role Skill Profile</h2><p>{{ current_user.job_title }}</p></div><div class="filters"><a href="/employee/skills" class="{{ 'selected' if selected_status == 'All' else '' }}">All</a><a href="/employee/skills?status=On%20Target" class="{{ 'selected' if selected_status == 'On Target' else '' }}">On Target</a><a href="/employee/skills?status=Needs%20Development" class="{{ 'selected' if selected_status == 'Needs Development' else '' }}">Needs Development</a></div></div><div class="table-wrap"><table><thead><tr><th>Skill ID</th><th>Skill Name</th><th>Framework</th><th>Current Level</th><th>Target Level</th><th>Gap</th><th>Status</th></tr></thead><tbody>{% for skill in skills %}<tr><td class="muted">{{ skill.id }}</td><td><b>{{ skill.name }}</b></td><td>{{ skill.framework }}</td><td>{{ skill.current_level }}</td><td>{{ skill.target_level }}</td><td>{{ skill.gap }}</td><td><span class="badge {{ 'success' if skill.status == 'On Target' else 'warning' }}">{{ skill.status }}</span></td></tr>{% else %}<tr><td colspan="7" class="empty">No skills match this filter.</td></tr>{% endfor %}</tbody></table></div></div>
 {% endif %}

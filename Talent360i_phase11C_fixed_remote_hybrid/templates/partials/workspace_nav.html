@@ -6,172 +6,178 @@
   <div class="sidebar-group-links" id="{{ id }}">{{ caller() }}</div>
 </section>
 {%- endmacro %}
+{#- Skills and capabilities are one model (every skill sits in a GDO pillar and competency), so the
+    capability pages sit with the skill pages; there is no separate "Capability" section. -#}
+{% set path = request.url.path %}
+{% set my_cap_active = path.startswith(('/cap/my', '/cap/cycles/')) and not path.endswith('/confirm') %}
 
 <nav class="finance-nav" aria-label="Main navigation">
   {% if current_user.role == 'employee' %}
     {% call group("employee-nav-1", "My workspace") %}
-      <a href="/employee/dashboard" class="{{ 'active' if request.url.path == '/employee/dashboard' else '' }}">{{ icon('home') }}<span class="sidebar-link-label">Dashboard</span></a>
-      <a href="/employee/performance" class="{{ 'active' if request.url.path == '/employee/performance' else '' }}">{{ icon('activity') }}<span class="sidebar-link-label">My Performance</span></a>
-      <a href="/employee/skills" class="{{ 'active' if request.url.path == '/employee/skills' else '' }}">{{ icon('layers') }}<span class="sidebar-link-label">My Skills &amp; TNI</span></a>
-      <a href="/employee/career" class="{{ 'active' if request.url.path.startswith(('/employee/career', '/jobs/')) else '' }}">{{ icon('transfer') }}<span class="sidebar-link-label">Career &amp; Mobility</span></a>
+      <a href="/employee/dashboard" class="{{ 'active' if path == '/employee/dashboard' else '' }}">{{ icon('home') }}<span class="sidebar-link-label">Dashboard</span></a>
+      <a href="/employee/performance" class="{{ 'active' if path == '/employee/performance' else '' }}">{{ icon('activity') }}<span class="sidebar-link-label">My Performance</span></a>
+      <a href="/employee/career" class="{{ 'active' if path.startswith(('/employee/career', '/jobs/')) else '' }}">{{ icon('transfer') }}<span class="sidebar-link-label">Career &amp; Mobility</span></a>
     {% endcall %}
-    {% call group("employee-nav-2", "Assessments") %}
-      <a href="/employee/assessments" class="{{ 'active' if request.url.path.startswith(('/employee/assessment', '/employee/evidence')) else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Assessments</span></a>
-      <a href="/cap/my" class="{{ 'active' if request.url.path.startswith(('/cap/my', '/cap/cycles/')) and not request.url.path.endswith('/confirm') else '' }}">{{ icon('target') }}<span class="sidebar-link-label">My Capability</span></a>
-      <a href="/employee/calendar" class="{{ 'active' if request.url.path == '/employee/calendar' else '' }}">{{ icon('calendar') }}<span class="sidebar-link-label">My Calendar</span></a>
+    {% call group("employee-nav-2", "Skills & capabilities") %}
+      <a href="/employee/skills" class="{{ 'active' if path == '/employee/skills' else '' }}">{{ icon('layers') }}<span class="sidebar-link-label">My Skills &amp; Capabilities</span></a>
+      <a href="/cap/framework" class="{{ 'active' if path == '/cap/framework' else '' }}">{{ icon('framework') }}<span class="sidebar-link-label">Capability Framework</span></a>
     {% endcall %}
-    {% call group("employee-nav-3", "Learning") %}
-      <a href="/employee/learning" class="{{ 'active' if request.url.path == '/employee/learning' or request.url.path.startswith(('/learning/', '/knowledge/')) else '' }}">{{ icon('trend') }}<span class="sidebar-link-label">My Training Plan</span></a>
-      <a href="/cap/training" class="{{ 'active' if request.url.path.startswith('/cap/training') else '' }}">{{ icon('plus') }}<span class="sidebar-link-label">Training Catalogue</span></a>
-      <a href="/cap/framework" class="{{ 'active' if request.url.path == '/cap/framework' else '' }}">{{ icon('framework') }}<span class="sidebar-link-label">Capability Framework</span></a>
+    {% call group("employee-nav-3", "Assessments") %}
+      <a href="/employee/assessments" class="{{ 'active' if path.startswith(('/employee/assessment', '/employee/evidence')) else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Skill Assessments</span></a>
+      <a href="/cap/my" class="{{ 'active' if my_cap_active else '' }}">{{ icon('target') }}<span class="sidebar-link-label">Capability Assessments</span></a>
+      <a href="/employee/calendar" class="{{ 'active' if path == '/employee/calendar' else '' }}">{{ icon('calendar') }}<span class="sidebar-link-label">My Calendar</span></a>
+    {% endcall %}
+    {% call group("employee-nav-4", "Learning") %}
+      <a href="/employee/learning" class="{{ 'active' if path == '/employee/learning' or path.startswith(('/learning/', '/knowledge/')) else '' }}">{{ icon('trend') }}<span class="sidebar-link-label">My Training Plan</span></a>
+      <a href="/cap/training" class="{{ 'active' if path.startswith('/cap/training') else '' }}">{{ icon('plus') }}<span class="sidebar-link-label">Training Catalogue</span></a>
     {% endcall %}
   {% elif current_user.role == 'sme' %}
     {% call group("sme-nav-1", "Workspace") %}
-      <a href="/sme/dashboard" class="{{ 'active' if request.url.path == '/sme/dashboard' else '' }}">{{ icon('home') }}<span class="sidebar-link-label">Dashboard</span></a>
+      <a href="/sme/dashboard" class="{{ 'active' if path == '/sme/dashboard' else '' }}">{{ icon('home') }}<span class="sidebar-link-label">Dashboard</span></a>
     {% endcall %}
     {% call group("sme-nav-2", "Question authoring") %}
-      <a href="/sme/generate" class="{{ 'active' if request.url.path == '/sme/generate' else '' }}">{{ icon('generate') }}<span class="sidebar-link-label">AI Generation</span></a>
-      <a href="/sme/bank" class="{{ 'active' if request.url.path == '/sme/bank' else '' }}">{{ icon('file') }}<span class="sidebar-link-label">Question Bank</span></a>
-      <a href="/sme/coding" class="{{ 'active' if request.url.path.startswith('/sme/coding') else '' }}">{{ icon('code') }}<span class="sidebar-link-label">Coding Challenges</span></a>
-      <a href="/cap/items" class="{{ 'active' if request.url.path.startswith('/cap/items') else '' }}">{{ icon('edit') }}<span class="sidebar-link-label">Capability Items</span></a>
+      <a href="/sme/generate" class="{{ 'active' if path == '/sme/generate' else '' }}">{{ icon('generate') }}<span class="sidebar-link-label">AI Generation</span></a>
+      <a href="/sme/bank" class="{{ 'active' if path == '/sme/bank' else '' }}">{{ icon('file') }}<span class="sidebar-link-label">Question Bank</span></a>
+      <a href="/sme/coding" class="{{ 'active' if path.startswith('/sme/coding') else '' }}">{{ icon('code') }}<span class="sidebar-link-label">Coding Challenges</span></a>
+      <a href="/cap/items" class="{{ 'active' if path.startswith('/cap/items') else '' }}">{{ icon('edit') }}<span class="sidebar-link-label">Capability Items</span></a>
     {% endcall %}
     {% call group("sme-nav-3", "Assessment operations") %}
-      <a href="/sme/assign" class="{{ 'active' if request.url.path.startswith(('/sme/assign', '/sme/assessments')) else '' }}">{{ icon('plus') }}<span class="sidebar-link-label">Assign Assessments</span></a>
-      <a href="/scheduler/schedule" class="{{ 'active' if request.url.path.startswith('/scheduler') else '' }}">{{ icon('calendar') }}<span class="sidebar-link-label">Schedule &amp; Calendar</span></a>
+      <a href="/sme/assign" class="{{ 'active' if path.startswith(('/sme/assign', '/sme/assessments')) else '' }}">{{ icon('plus') }}<span class="sidebar-link-label">Assign Assessments</span></a>
+      <a href="/scheduler/schedule" class="{{ 'active' if path.startswith('/scheduler') else '' }}">{{ icon('calendar') }}<span class="sidebar-link-label">Schedule &amp; Calendar</span></a>
     {% endcall %}
     {% call group("sme-nav-4", "Review and approval") %}
-      <a href="/sme/questions" class="{{ 'active' if request.url.path.startswith('/sme/questions') else '' }}">{{ icon('calendar') }}<span class="sidebar-link-label">Review Queue</span></a>
-      <a href="/sme/assessment-reviews" class="{{ 'active' if request.url.path.startswith('/sme/assessment-reviews') else '' }}">{{ icon('target') }}<span class="sidebar-link-label">Assessment Reviews</span></a>
-      <a href="/sme/approved" class="{{ 'active' if request.url.path == '/sme/approved' else '' }}">{{ icon('check') }}<span class="sidebar-link-label">Approved</span></a>
+      <a href="/sme/questions" class="{{ 'active' if path.startswith('/sme/questions') else '' }}">{{ icon('calendar') }}<span class="sidebar-link-label">Review Queue</span></a>
+      <a href="/sme/assessment-reviews" class="{{ 'active' if path.startswith('/sme/assessment-reviews') else '' }}">{{ icon('target') }}<span class="sidebar-link-label">Assessment Reviews</span></a>
+      <a href="/sme/approved" class="{{ 'active' if path == '/sme/approved' else '' }}">{{ icon('check') }}<span class="sidebar-link-label">Approved</span></a>
     {% endcall %}
-    {% call group("sme-nav-5", "Capability") %}
-      <a href="/cap/my" class="{{ 'active' if request.url.path.startswith(('/cap/my', '/cap/cycles/')) and not request.url.path.endswith('/confirm') else '' }}">{{ icon('target') }}<span class="sidebar-link-label">My Capability</span></a>
-      <a href="/cap/framework" class="{{ 'active' if request.url.path == '/cap/framework' else '' }}">{{ icon('framework') }}<span class="sidebar-link-label">Capability Framework</span></a>
+    {% call group("sme-nav-5", "Skills & capabilities") %}
+      <a href="/cap/framework" class="{{ 'active' if path == '/cap/framework' else '' }}">{{ icon('framework') }}<span class="sidebar-link-label">Capability Framework</span></a>
+      <a href="/cap/my" class="{{ 'active' if my_cap_active else '' }}">{{ icon('target') }}<span class="sidebar-link-label">My Capability Assessments</span></a>
     {% endcall %}
   {% elif current_user.role == 'scheduler' %}
     {% call group("scheduler-nav-1", "Assessment operations") %}
-      <a href="/scheduler/dashboard" class="{{ 'active' if request.url.path == '/scheduler/dashboard' else '' }}">{{ icon('home') }}<span class="sidebar-link-label">Dashboard</span></a>
-      <a href="/scheduler/blueprint" class="{{ 'active' if request.url.path == '/scheduler/blueprint' else '' }}">{{ icon('framework') }}<span class="sidebar-link-label">Blueprint</span></a>
-      <a href="/scheduler/schedule" class="{{ 'active' if request.url.path == '/scheduler/schedule' else '' }}">{{ icon('calendar') }}<span class="sidebar-link-label">Schedule &amp; Calendar</span></a>
-      <a href="/scheduler/assignments" class="{{ 'active' if request.url.path == '/scheduler/assignments' else '' }}">{{ icon('grid') }}<span class="sidebar-link-label">Assignments</span></a>
+      <a href="/scheduler/dashboard" class="{{ 'active' if path == '/scheduler/dashboard' else '' }}">{{ icon('home') }}<span class="sidebar-link-label">Dashboard</span></a>
+      <a href="/scheduler/blueprint" class="{{ 'active' if path == '/scheduler/blueprint' else '' }}">{{ icon('framework') }}<span class="sidebar-link-label">Blueprint</span></a>
+      <a href="/scheduler/schedule" class="{{ 'active' if path == '/scheduler/schedule' else '' }}">{{ icon('calendar') }}<span class="sidebar-link-label">Schedule &amp; Calendar</span></a>
+      <a href="/scheduler/assignments" class="{{ 'active' if path == '/scheduler/assignments' else '' }}">{{ icon('grid') }}<span class="sidebar-link-label">Assignments</span></a>
     {% endcall %}
-    {% call group("scheduler-nav-2", "Capability") %}
-      <a href="/cap/my" class="{{ 'active' if request.url.path.startswith(('/cap/my', '/cap/cycles/')) and not request.url.path.endswith('/confirm') else '' }}">{{ icon('target') }}<span class="sidebar-link-label">My Capability</span></a>
-      <a href="/cap/framework" class="{{ 'active' if request.url.path == '/cap/framework' else '' }}">{{ icon('framework') }}<span class="sidebar-link-label">Capability Framework</span></a>
+    {% call group("scheduler-nav-2", "Skills & capabilities") %}
+      <a href="/cap/framework" class="{{ 'active' if path == '/cap/framework' else '' }}">{{ icon('framework') }}<span class="sidebar-link-label">Capability Framework</span></a>
+      <a href="/cap/my" class="{{ 'active' if my_cap_active else '' }}">{{ icon('target') }}<span class="sidebar-link-label">My Capability Assessments</span></a>
     {% endcall %}
   {% elif current_user.role == 'manager' %}
     {% call group("manager-nav-1", "Team overview") %}
-      <a href="/manager/dashboard" class="{{ 'active' if request.url.path == '/manager/dashboard' else '' }}">{{ icon('home') }}<span class="sidebar-link-label">Dashboard</span></a>
-      <a href="/people" class="{{ 'active' if request.url.path.startswith('/people') else '' }}">{{ icon('activity') }}<span class="sidebar-link-label">People &amp; Performance</span></a>
-      <a href="/manager/reports" class="{{ 'active' if request.url.path == '/manager/reports' else '' }}">{{ icon('file') }}<span class="sidebar-link-label">Reports</span></a>
+      <a href="/manager/dashboard" class="{{ 'active' if path == '/manager/dashboard' else '' }}">{{ icon('home') }}<span class="sidebar-link-label">Dashboard</span></a>
+      <a href="/people" class="{{ 'active' if path.startswith('/people') else '' }}">{{ icon('activity') }}<span class="sidebar-link-label">People &amp; Performance</span></a>
+      <a href="/manager/reports" class="{{ 'active' if path == '/manager/reports' else '' }}">{{ icon('file') }}<span class="sidebar-link-label">Reports</span></a>
     {% endcall %}
-    {% call group("manager-nav-2", "Skills and assessments") %}
-      <a href="/manager/team-skills" class="{{ 'active' if request.url.path == '/manager/team-skills' else '' }}">{{ icon('layers') }}<span class="sidebar-link-label">Team Skills</span></a>
-      <a href="/manager/skill-matrix" class="{{ 'active' if request.url.path == '/manager/skill-matrix' else '' }}">{{ icon('grid') }}<span class="sidebar-link-label">Skill Matrix</span></a>
-      <a href="/manager/skill-gaps" class="{{ 'active' if request.url.path == '/manager/skill-gaps' else '' }}">{{ icon('alert') }}<span class="sidebar-link-label">Skill Gaps</span></a>
-      <a href="/manager/assessments" class="{{ 'active' if request.url.path == '/manager/assessments' else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Assessments</span></a>
-      <a href="/manager/validations" class="{{ 'active' if request.url.path.startswith('/manager/validations') else '' }}">{{ icon('check') }}<span class="sidebar-link-label">Validation Queue</span></a>
+    {% call group("manager-nav-2", "Skills & capabilities") %}
+      <a href="/manager/team-skills" class="{{ 'active' if path == '/manager/team-skills' else '' }}">{{ icon('layers') }}<span class="sidebar-link-label">Team Skills</span></a>
+      <a href="/manager/skill-matrix" class="{{ 'active' if path == '/manager/skill-matrix' else '' }}">{{ icon('grid') }}<span class="sidebar-link-label">Skill Matrix</span></a>
+      <a href="/cap/heatmap" class="{{ 'active' if path == '/cap/heatmap' else '' }}">{{ icon('grid') }}<span class="sidebar-link-label">Capability Heatmap</span></a>
+      <a href="/manager/skill-gaps" class="{{ 'active' if path == '/manager/skill-gaps' else '' }}">{{ icon('alert') }}<span class="sidebar-link-label">Skill Gaps</span></a>
+      <a href="/org/job-profiles" class="{{ 'active' if path.startswith('/org/job-profiles') else '' }}">{{ icon('file') }}<span class="sidebar-link-label">Job Profiles &amp; Skills</span></a>
+      <a href="/cap/framework" class="{{ 'active' if path == '/cap/framework' else '' }}">{{ icon('framework') }}<span class="sidebar-link-label">Capability Framework</span></a>
     {% endcall %}
-    {% call group("manager-nav-3", "Development and mobility") %}
-      <a href="/manager/learning" class="{{ 'active' if request.url.path == '/manager/learning' or request.url.path.startswith(('/learning/', '/knowledge/')) else '' }}">{{ icon('trend') }}<span class="sidebar-link-label">Learning &amp; TNI</span></a>
-      <a href="/manager/training" class="{{ 'active' if request.url.path == '/manager/training' else '' }}">{{ icon('plus') }}<span class="sidebar-link-label">Assign Training</span></a>
-      <a href="/manager/promotions" class="{{ 'active' if request.url.path.startswith('/manager/promotions') else '' }}">{{ icon('trend') }}<span class="sidebar-link-label">Promotion Readiness</span></a>
-      <a href="/talent" class="{{ 'active' if request.url.path.startswith(('/talent', '/jobs/')) else '' }}">{{ icon('transfer') }}<span class="sidebar-link-label">Talent Pool</span></a>
-      <a href="/org/job-profiles" class="{{ 'active' if request.url.path.startswith('/org/job-profiles') else '' }}">{{ icon('file') }}<span class="sidebar-link-label">Job Profiles &amp; Skills</span></a>
+    {% call group("manager-nav-3", "Assessments") %}
+      <a href="/manager/assessments" class="{{ 'active' if path == '/manager/assessments' else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Skill Assessments</span></a>
+      <a href="/cap/cycles" class="{{ 'active' if path == '/cap/cycles' else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Capability Assessments</span></a>
+      <a href="/manager/validations" class="{{ 'active' if path.startswith('/manager/validations') else '' }}">{{ icon('check') }}<span class="sidebar-link-label">Validation Queue</span></a>
+      <a href="/cap/my" class="{{ 'active' if my_cap_active else '' }}">{{ icon('target') }}<span class="sidebar-link-label">My Capability Assessments</span></a>
     {% endcall %}
-    {% call group("manager-nav-4", "Capability") %}
-      <a href="/cap/cycles" class="{{ 'active' if request.url.path == '/cap/cycles' else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Capability Cycles</span></a>
-      <a href="/cap/heatmap" class="{{ 'active' if request.url.path == '/cap/heatmap' else '' }}">{{ icon('grid') }}<span class="sidebar-link-label">Capability Heatmap</span></a>
-      <a href="/cap/my" class="{{ 'active' if request.url.path.startswith(('/cap/my', '/cap/cycles/')) and not request.url.path.endswith('/confirm') else '' }}">{{ icon('target') }}<span class="sidebar-link-label">My Capability</span></a>
-      <a href="/cap/framework" class="{{ 'active' if request.url.path == '/cap/framework' else '' }}">{{ icon('framework') }}<span class="sidebar-link-label">Capability Framework</span></a>
-      <a href="/cap/training" class="{{ 'active' if request.url.path.startswith('/cap/training') else '' }}">{{ icon('plus') }}<span class="sidebar-link-label">Training Catalogue</span></a>
+    {% call group("manager-nav-4", "Development and mobility") %}
+      <a href="/manager/learning" class="{{ 'active' if path == '/manager/learning' or path.startswith(('/learning/', '/knowledge/')) else '' }}">{{ icon('trend') }}<span class="sidebar-link-label">Learning &amp; TNI</span></a>
+      <a href="/manager/training" class="{{ 'active' if path == '/manager/training' else '' }}">{{ icon('plus') }}<span class="sidebar-link-label">Assign Training</span></a>
+      <a href="/cap/training" class="{{ 'active' if path.startswith('/cap/training') else '' }}">{{ icon('plus') }}<span class="sidebar-link-label">Training Catalogue</span></a>
+      <a href="/manager/promotions" class="{{ 'active' if path.startswith('/manager/promotions') else '' }}">{{ icon('trend') }}<span class="sidebar-link-label">Promotion Readiness</span></a>
+      <a href="/talent" class="{{ 'active' if path.startswith(('/talent', '/jobs/')) else '' }}">{{ icon('transfer') }}<span class="sidebar-link-label">Talent Pool</span></a>
     {% endcall %}
   {% elif current_user.role == 'leader' %}
     {% call group("leader-nav-1", "Executive overview") %}
-      <a href="/leader/dashboard" class="{{ 'active' if request.url.path == '/leader/dashboard' else '' }}">{{ icon('home') }}<span class="sidebar-link-label">Overview</span></a>
-      <a href="/leader/performance" class="{{ 'active' if request.url.path == '/leader/performance' else '' }}">{{ icon('activity') }}<span class="sidebar-link-label">Performance</span></a>
-      <a href="/people" class="{{ 'active' if request.url.path.startswith('/people') else '' }}">{{ icon('people') }}<span class="sidebar-link-label">People</span></a>
-      <a href="/leader/probation" class="{{ 'active' if request.url.path == '/leader/probation' else '' }}">{{ icon('calendar') }}<span class="sidebar-link-label">Probation</span></a>
+      <a href="/leader/dashboard" class="{{ 'active' if path == '/leader/dashboard' else '' }}">{{ icon('home') }}<span class="sidebar-link-label">Overview</span></a>
+      <a href="/leader/performance" class="{{ 'active' if path == '/leader/performance' else '' }}">{{ icon('activity') }}<span class="sidebar-link-label">Performance</span></a>
+      <a href="/people" class="{{ 'active' if path.startswith('/people') else '' }}">{{ icon('people') }}<span class="sidebar-link-label">People</span></a>
+      <a href="/leader/probation" class="{{ 'active' if path == '/leader/probation' else '' }}">{{ icon('calendar') }}<span class="sidebar-link-label">Probation</span></a>
     {% endcall %}
-    {% call group("leader-nav-2", "Analytics and decisions") %}
-      <a href="/leader/reports" class="{{ 'active' if request.url.path == '/leader/reports' or request.url.path.startswith('/learning/') else '' }}">{{ icon('file') }}<span class="sidebar-link-label">Organisation Report</span></a>
-      <a href="/leader/distribution?framework=finops" class="{{ 'active' if request.url.path == '/leader/distribution' else '' }}">{{ icon('chart') }}<span class="sidebar-link-label">Skill Distribution</span></a>
-      <a href="/leader/critical-skills?framework=finops" class="{{ 'active' if request.url.path == '/leader/critical-skills' else '' }}">{{ icon('alert') }}<span class="sidebar-link-label">Critical Coverage</span></a>
-      <a href="/leader/movement?framework=finops" class="{{ 'active' if request.url.path == '/leader/movement' else '' }}">{{ icon('trend') }}<span class="sidebar-link-label">Movement Over Time</span></a>
-      <a href="/leader/item-analysis" class="{{ 'active' if request.url.path == '/leader/item-analysis' else '' }}">{{ icon('grid') }}<span class="sidebar-link-label">Item Analysis</span></a>
-      <a href="/leader/calibration" class="{{ 'active' if request.url.path.startswith('/leader/calibration') else '' }}">{{ icon('target') }}<span class="sidebar-link-label">Manager Calibration</span></a>
-      <a href="/leader/promotions" class="{{ 'active' if request.url.path.startswith('/leader/promotions') else '' }}">{{ icon('trend') }}<span class="sidebar-link-label">Promotions</span></a>
-      <a href="/talent" class="{{ 'active' if request.url.path.startswith(('/talent', '/jobs/')) else '' }}">{{ icon('transfer') }}<span class="sidebar-link-label">Talent Pool</span></a>
+    {% call group("leader-nav-2", "Skills & capabilities") %}
+      <a href="/cap/metrics" class="{{ 'active' if path == '/cap/metrics' else '' }}">{{ icon('chart') }}<span class="sidebar-link-label">Capability Metrics</span></a>
+      <a href="/cap/heatmap" class="{{ 'active' if path == '/cap/heatmap' else '' }}">{{ icon('grid') }}<span class="sidebar-link-label">Capability Heatmap</span></a>
+      <a href="/leader/distribution?framework=finops" class="{{ 'active' if path == '/leader/distribution' else '' }}">{{ icon('chart') }}<span class="sidebar-link-label">Skill Distribution</span></a>
+      <a href="/leader/critical-skills?framework=finops" class="{{ 'active' if path == '/leader/critical-skills' else '' }}">{{ icon('alert') }}<span class="sidebar-link-label">Critical Coverage</span></a>
+      <a href="/leader/movement?framework=finops" class="{{ 'active' if path == '/leader/movement' else '' }}">{{ icon('trend') }}<span class="sidebar-link-label">Movement Over Time</span></a>
+      <a href="/cap/framework" class="{{ 'active' if path == '/cap/framework' else '' }}">{{ icon('framework') }}<span class="sidebar-link-label">Capability Framework</span></a>
     {% endcall %}
-    {% call group("leader-nav-3", "Organisation design") %}
-      <a href="/org/job-profiles" class="{{ 'active' if request.url.path.startswith('/org/job-profiles') else '' }}">{{ icon('file') }}<span class="sidebar-link-label">Job Profiles &amp; Skills</span></a>
-      <a href="/org/onboard" class="{{ 'active' if request.url.path.startswith('/org/onboard') else '' }}">{{ icon('plus') }}<span class="sidebar-link-label">Onboard a Job Profile</span></a>
-      <a href="/org/jd" class="{{ 'active' if request.url.path.startswith('/org/jd') else '' }}">{{ icon('upload') }}<span class="sidebar-link-label">JD Upload to Skills</span></a>
+    {% call group("leader-nav-3", "Analytics and decisions") %}
+      <a href="/leader/reports" class="{{ 'active' if path == '/leader/reports' or path.startswith('/learning/') else '' }}">{{ icon('file') }}<span class="sidebar-link-label">Organisation Report</span></a>
+      <a href="/cap/cycles" class="{{ 'active' if path == '/cap/cycles' else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Capability Assessments</span></a>
+      <a href="/leader/item-analysis" class="{{ 'active' if path == '/leader/item-analysis' else '' }}">{{ icon('grid') }}<span class="sidebar-link-label">Item Analysis</span></a>
+      <a href="/leader/calibration" class="{{ 'active' if path.startswith('/leader/calibration') else '' }}">{{ icon('target') }}<span class="sidebar-link-label">Manager Calibration</span></a>
+      <a href="/leader/promotions" class="{{ 'active' if path.startswith('/leader/promotions') else '' }}">{{ icon('trend') }}<span class="sidebar-link-label">Promotions</span></a>
+      <a href="/talent" class="{{ 'active' if path.startswith(('/talent', '/jobs/')) else '' }}">{{ icon('transfer') }}<span class="sidebar-link-label">Talent Pool</span></a>
+      <a href="/cap/my" class="{{ 'active' if my_cap_active else '' }}">{{ icon('target') }}<span class="sidebar-link-label">My Capability Assessments</span></a>
     {% endcall %}
-    {% call group("leader-nav-4", "Capability") %}
-      <a href="/cap/cycles" class="{{ 'active' if request.url.path == '/cap/cycles' else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Capability Cycles</span></a>
-      <a href="/cap/heatmap" class="{{ 'active' if request.url.path == '/cap/heatmap' else '' }}">{{ icon('grid') }}<span class="sidebar-link-label">Capability Heatmap</span></a>
-      <a href="/cap/metrics" class="{{ 'active' if request.url.path == '/cap/metrics' else '' }}">{{ icon('chart') }}<span class="sidebar-link-label">Capability Metrics</span></a>
-      <a href="/cap/framework" class="{{ 'active' if request.url.path == '/cap/framework' else '' }}">{{ icon('framework') }}<span class="sidebar-link-label">Capability Framework</span></a>
-      <a href="/cap/training" class="{{ 'active' if request.url.path.startswith('/cap/training') else '' }}">{{ icon('plus') }}<span class="sidebar-link-label">Training Catalogue</span></a>
-      <a href="/cap/my" class="{{ 'active' if request.url.path.startswith(('/cap/my', '/cap/cycles/')) and not request.url.path.endswith('/confirm') else '' }}">{{ icon('target') }}<span class="sidebar-link-label">My Capability</span></a>
+    {% call group("leader-nav-4", "Organisation design") %}
+      <a href="/org/job-profiles" class="{{ 'active' if path.startswith('/org/job-profiles') else '' }}">{{ icon('file') }}<span class="sidebar-link-label">Job Profiles &amp; Skills</span></a>
+      <a href="/org/onboard" class="{{ 'active' if path.startswith('/org/onboard') else '' }}">{{ icon('plus') }}<span class="sidebar-link-label">Onboard a Job Profile</span></a>
+      <a href="/org/jd" class="{{ 'active' if path.startswith('/org/jd') else '' }}">{{ icon('upload') }}<span class="sidebar-link-label">JD Upload to Skills</span></a>
+      <a href="/cap/training" class="{{ 'active' if path.startswith('/cap/training') else '' }}">{{ icon('plus') }}<span class="sidebar-link-label">Training Catalogue</span></a>
     {% endcall %}
   {% elif current_user.role == 'hr' %}
     {% call group("hr-nav-1", "People operations") %}
-      <a href="/hr/dashboard" class="{{ 'active' if request.url.path == '/hr/dashboard' else '' }}">{{ icon('home') }}<span class="sidebar-link-label">Dashboard</span></a>
-      <a href="/people" class="{{ 'active' if request.url.path.startswith('/people') else '' }}">{{ icon('people') }}<span class="sidebar-link-label">People by Manager</span></a>
-      <a href="/leader/probation" class="{{ 'active' if request.url.path == '/leader/probation' else '' }}">{{ icon('calendar') }}<span class="sidebar-link-label">Probation Tracker</span></a>
-      <a href="/org/people" class="{{ 'active' if request.url.path == '/org/people' else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">HR Attributes</span></a>
-      <a href="/talent" class="{{ 'active' if request.url.path.startswith(('/talent', '/jobs/')) else '' }}">{{ icon('transfer') }}<span class="sidebar-link-label">Talent Pool</span></a>
-      <a href="/org/jobs" class="{{ 'active' if request.url.path.startswith('/org/jobs') else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Internal Jobs</span></a>
+      <a href="/hr/dashboard" class="{{ 'active' if path == '/hr/dashboard' else '' }}">{{ icon('home') }}<span class="sidebar-link-label">Dashboard</span></a>
+      <a href="/people" class="{{ 'active' if path.startswith('/people') else '' }}">{{ icon('people') }}<span class="sidebar-link-label">People by Manager</span></a>
+      <a href="/leader/probation" class="{{ 'active' if path == '/leader/probation' else '' }}">{{ icon('calendar') }}<span class="sidebar-link-label">Probation Tracker</span></a>
+      <a href="/org/people" class="{{ 'active' if path == '/org/people' else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">HR Attributes</span></a>
+      <a href="/talent" class="{{ 'active' if path.startswith(('/talent', '/jobs/')) else '' }}">{{ icon('transfer') }}<span class="sidebar-link-label">Talent Pool</span></a>
+      <a href="/org/jobs" class="{{ 'active' if path.startswith('/org/jobs') else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Internal Jobs</span></a>
     {% endcall %}
-    {% call group("hr-nav-2", "Organisation design") %}
-      <a href="/org/onboard" class="{{ 'active' if request.url.path.startswith('/org/onboard') else '' }}">{{ icon('plus') }}<span class="sidebar-link-label">Onboard a Job Profile</span></a>
-      <a href="/org/job-profiles" class="{{ 'active' if request.url.path.startswith('/org/job-profiles') else '' }}">{{ icon('file') }}<span class="sidebar-link-label">Job Profiles &amp; Verticals</span></a>
-      <a href="/org/skills" class="{{ 'active' if request.url.path.startswith('/org/skills') else '' }}">{{ icon('layers') }}<span class="sidebar-link-label">Skill Catalogue</span></a>
-      <a href="/org/jd" class="{{ 'active' if request.url.path.startswith('/org/jd') else '' }}">{{ icon('upload') }}<span class="sidebar-link-label">JD Upload to Skills</span></a>
+    {% call group("hr-nav-2", "Skills & capabilities") %}
+      <a href="/org/skills" class="{{ 'active' if path.startswith('/org/skills') else '' }}">{{ icon('layers') }}<span class="sidebar-link-label">Skill Catalogue</span></a>
+      <a href="/cap/framework" class="{{ 'active' if path == '/cap/framework' else '' }}">{{ icon('framework') }}<span class="sidebar-link-label">Capability Framework</span></a>
+      <a href="/cap/heatmap" class="{{ 'active' if path == '/cap/heatmap' else '' }}">{{ icon('grid') }}<span class="sidebar-link-label">Capability Heatmap</span></a>
+      <a href="/cap/metrics" class="{{ 'active' if path == '/cap/metrics' else '' }}">{{ icon('chart') }}<span class="sidebar-link-label">Capability Metrics</span></a>
+      <a href="/cap/cycles" class="{{ 'active' if path == '/cap/cycles' else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Capability Assessments</span></a>
+      <a href="/cap/training" class="{{ 'active' if path.startswith('/cap/training') else '' }}">{{ icon('plus') }}<span class="sidebar-link-label">Training Catalogue</span></a>
+      <a href="/cap/my" class="{{ 'active' if my_cap_active else '' }}">{{ icon('target') }}<span class="sidebar-link-label">My Capability Assessments</span></a>
     {% endcall %}
-    {% call group("hr-nav-3", "Capability") %}
-      <a href="/cap/cycles" class="{{ 'active' if request.url.path == '/cap/cycles' else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Capability Cycles</span></a>
-      <a href="/cap/heatmap" class="{{ 'active' if request.url.path == '/cap/heatmap' else '' }}">{{ icon('grid') }}<span class="sidebar-link-label">Capability Heatmap</span></a>
-      <a href="/cap/metrics" class="{{ 'active' if request.url.path == '/cap/metrics' else '' }}">{{ icon('chart') }}<span class="sidebar-link-label">Capability Metrics</span></a>
-      <a href="/cap/framework" class="{{ 'active' if request.url.path == '/cap/framework' else '' }}">{{ icon('framework') }}<span class="sidebar-link-label">Capability Framework</span></a>
-      <a href="/cap/training" class="{{ 'active' if request.url.path.startswith('/cap/training') else '' }}">{{ icon('plus') }}<span class="sidebar-link-label">Training Catalogue</span></a>
-      <a href="/cap/my" class="{{ 'active' if request.url.path.startswith(('/cap/my', '/cap/cycles/')) and not request.url.path.endswith('/confirm') else '' }}">{{ icon('target') }}<span class="sidebar-link-label">My Capability</span></a>
+    {% call group("hr-nav-3", "Organisation design") %}
+      <a href="/org/onboard" class="{{ 'active' if path.startswith('/org/onboard') else '' }}">{{ icon('plus') }}<span class="sidebar-link-label">Onboard a Job Profile</span></a>
+      <a href="/org/job-profiles" class="{{ 'active' if path.startswith('/org/job-profiles') else '' }}">{{ icon('file') }}<span class="sidebar-link-label">Job Profiles &amp; Verticals</span></a>
+      <a href="/org/jd" class="{{ 'active' if path.startswith('/org/jd') else '' }}">{{ icon('upload') }}<span class="sidebar-link-label">JD Upload to Skills</span></a>
     {% endcall %}
   {% elif current_user.role == 'admin' %}
     {% call group("admin-nav-1", "Workspace and access") %}
-      <a href="/admin/dashboard" class="{{ 'active' if request.url.path == '/admin/dashboard' else '' }}">{{ icon('home') }}<span class="sidebar-link-label">Dashboard</span></a>
-      <a href="/admin/users" class="{{ 'active' if request.url.path == '/admin/users' else '' }}">{{ icon('people') }}<span class="sidebar-link-label">Users</span></a>
-      <a href="/admin/roles" class="{{ 'active' if request.url.path == '/admin/roles' else '' }}">{{ icon('file') }}<span class="sidebar-link-label">Roles &amp; Access</span></a>
-      <a href="/admin/settings" class="{{ 'active' if request.url.path == '/admin/settings' else '' }}">{{ icon('settings') }}<span class="sidebar-link-label">Settings</span></a>
+      <a href="/admin/dashboard" class="{{ 'active' if path == '/admin/dashboard' else '' }}">{{ icon('home') }}<span class="sidebar-link-label">Dashboard</span></a>
+      <a href="/admin/users" class="{{ 'active' if path == '/admin/users' else '' }}">{{ icon('people') }}<span class="sidebar-link-label">Users</span></a>
+      <a href="/admin/roles" class="{{ 'active' if path == '/admin/roles' else '' }}">{{ icon('file') }}<span class="sidebar-link-label">Roles &amp; Access</span></a>
+      <a href="/admin/settings" class="{{ 'active' if path == '/admin/settings' else '' }}">{{ icon('settings') }}<span class="sidebar-link-label">Settings</span></a>
     {% endcall %}
     {% call group("admin-nav-2", "People and organisation") %}
-      <a href="/people" class="{{ 'active' if request.url.path.startswith('/people') else '' }}">{{ icon('activity') }}<span class="sidebar-link-label">People &amp; Performance</span></a>
-      <a href="/org/job-profiles" class="{{ 'active' if request.url.path.startswith('/org/job-profiles') else '' }}">{{ icon('file') }}<span class="sidebar-link-label">Job Profiles &amp; Skills</span></a>
-      <a href="/org/onboard" class="{{ 'active' if request.url.path.startswith('/org/onboard') else '' }}">{{ icon('plus') }}<span class="sidebar-link-label">Onboard a Job Profile</span></a>
-      <a href="/org/people" class="{{ 'active' if request.url.path == '/org/people' else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">HR Attributes</span></a>
-      <a href="/hr/dashboard" class="{{ 'active' if request.url.path == '/hr/dashboard' else '' }}">{{ icon('people') }}<span class="sidebar-link-label">HR Workspace</span></a>
-      <a href="/talent" class="{{ 'active' if request.url.path.startswith(('/talent', '/jobs/')) else '' }}">{{ icon('transfer') }}<span class="sidebar-link-label">Talent Pool</span></a>
-      <a href="/org/jobs" class="{{ 'active' if request.url.path.startswith('/org/jobs') else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Internal Jobs</span></a>
-      <a href="/org/skills" class="{{ 'active' if request.url.path.startswith('/org/skills') else '' }}">{{ icon('layers') }}<span class="sidebar-link-label">Skill Catalogue</span></a>
-      <a href="/org/jd" class="{{ 'active' if request.url.path.startswith('/org/jd') else '' }}">{{ icon('upload') }}<span class="sidebar-link-label">JD Upload to Skills</span></a>
+      <a href="/people" class="{{ 'active' if path.startswith('/people') else '' }}">{{ icon('activity') }}<span class="sidebar-link-label">People &amp; Performance</span></a>
+      <a href="/org/job-profiles" class="{{ 'active' if path.startswith('/org/job-profiles') else '' }}">{{ icon('file') }}<span class="sidebar-link-label">Job Profiles &amp; Skills</span></a>
+      <a href="/org/onboard" class="{{ 'active' if path.startswith('/org/onboard') else '' }}">{{ icon('plus') }}<span class="sidebar-link-label">Onboard a Job Profile</span></a>
+      <a href="/org/jd" class="{{ 'active' if path.startswith('/org/jd') else '' }}">{{ icon('upload') }}<span class="sidebar-link-label">JD Upload to Skills</span></a>
+      <a href="/org/people" class="{{ 'active' if path == '/org/people' else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">HR Attributes</span></a>
+      <a href="/hr/dashboard" class="{{ 'active' if path == '/hr/dashboard' else '' }}">{{ icon('people') }}<span class="sidebar-link-label">HR Workspace</span></a>
+      <a href="/talent" class="{{ 'active' if path.startswith(('/talent', '/jobs/')) else '' }}">{{ icon('transfer') }}<span class="sidebar-link-label">Talent Pool</span></a>
+      <a href="/org/jobs" class="{{ 'active' if path.startswith('/org/jobs') else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Internal Jobs</span></a>
     {% endcall %}
-    {% call group("admin-nav-3", "Assessments and oversight") %}
-      <a href="/admin/assessments" class="{{ 'active' if request.url.path == '/admin/assessments' else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Assessments</span></a>
-      <a href="/admin/questions" class="{{ 'active' if request.url.path == '/admin/questions' or request.url.path.startswith('/sme/questions') else '' }}">{{ icon('file') }}<span class="sidebar-link-label">Questions</span></a>
-      <a href="/admin/reports" class="{{ 'active' if request.url.path == '/admin/reports' else '' }}">{{ icon('chart') }}<span class="sidebar-link-label">Reports</span></a>
-      <a href="/admin/audit" class="{{ 'active' if request.url.path == '/admin/audit' else '' }}">{{ icon('activity') }}<span class="sidebar-link-label">Audit & Runs</span></a>
-      <a href="/admin/budget" class="{{ 'active' if request.url.path == '/admin/budget' else '' }}">{{ icon('calendar') }}<span class="sidebar-link-label">Token Budget</span></a>
+    {% call group("admin-nav-3", "Skills & capabilities") %}
+      <a href="/org/skills" class="{{ 'active' if path.startswith('/org/skills') else '' }}">{{ icon('layers') }}<span class="sidebar-link-label">Skill Catalogue</span></a>
+      <a href="/cap/framework" class="{{ 'active' if path == '/cap/framework' else '' }}">{{ icon('framework') }}<span class="sidebar-link-label">Capability Framework</span></a>
+      <a href="/cap/heatmap" class="{{ 'active' if path == '/cap/heatmap' else '' }}">{{ icon('grid') }}<span class="sidebar-link-label">Capability Heatmap</span></a>
+      <a href="/cap/metrics" class="{{ 'active' if path == '/cap/metrics' else '' }}">{{ icon('chart') }}<span class="sidebar-link-label">Capability Metrics</span></a>
+      <a href="/cap/training" class="{{ 'active' if path.startswith('/cap/training') else '' }}">{{ icon('plus') }}<span class="sidebar-link-label">Training Catalogue</span></a>
     {% endcall %}
-    {% call group("admin-nav-4", "Capability") %}
-      <a href="/cap/framework" class="{{ 'active' if request.url.path == '/cap/framework' else '' }}">{{ icon('framework') }}<span class="sidebar-link-label">Capability Framework</span></a>
-      <a href="/cap/training" class="{{ 'active' if request.url.path.startswith('/cap/training') else '' }}">{{ icon('plus') }}<span class="sidebar-link-label">Training Catalogue</span></a>
-      <a href="/cap/items" class="{{ 'active' if request.url.path.startswith('/cap/items') else '' }}">{{ icon('edit') }}<span class="sidebar-link-label">Capability Items</span></a>
-      <a href="/cap/cycles" class="{{ 'active' if request.url.path == '/cap/cycles' else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Capability Cycles</span></a>
-      <a href="/cap/heatmap" class="{{ 'active' if request.url.path == '/cap/heatmap' else '' }}">{{ icon('grid') }}<span class="sidebar-link-label">Capability Heatmap</span></a>
-      <a href="/cap/metrics" class="{{ 'active' if request.url.path == '/cap/metrics' else '' }}">{{ icon('chart') }}<span class="sidebar-link-label">Capability Metrics</span></a>
-      <a href="/cap/my" class="{{ 'active' if request.url.path.startswith(('/cap/my', '/cap/cycles/')) and not request.url.path.endswith('/confirm') else '' }}">{{ icon('target') }}<span class="sidebar-link-label">My Capability</span></a>
+    {% call group("admin-nav-4", "Assessments and oversight") %}
+      <a href="/admin/assessments" class="{{ 'active' if path == '/admin/assessments' else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Skill Assessments</span></a>
+      <a href="/cap/cycles" class="{{ 'active' if path == '/cap/cycles' else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Capability Assessments</span></a>
+      <a href="/admin/questions" class="{{ 'active' if path == '/admin/questions' or path.startswith('/sme/questions') else '' }}">{{ icon('file') }}<span class="sidebar-link-label">Questions</span></a>
+      <a href="/cap/items" class="{{ 'active' if path.startswith('/cap/items') else '' }}">{{ icon('edit') }}<span class="sidebar-link-label">Capability Items</span></a>
+      <a href="/admin/reports" class="{{ 'active' if path == '/admin/reports' else '' }}">{{ icon('chart') }}<span class="sidebar-link-label">Reports</span></a>
+      <a href="/admin/audit" class="{{ 'active' if path == '/admin/audit' else '' }}">{{ icon('activity') }}<span class="sidebar-link-label">Audit & Runs</span></a>
+      <a href="/admin/budget" class="{{ 'active' if path == '/admin/budget' else '' }}">{{ icon('calendar') }}<span class="sidebar-link-label">Token Budget</span></a>
+      <a href="/cap/my" class="{{ 'active' if my_cap_active else '' }}">{{ icon('target') }}<span class="sidebar-link-label">My Capability Assessments</span></a>
     {% endcall %}
   {% endif %}
 </nav>
