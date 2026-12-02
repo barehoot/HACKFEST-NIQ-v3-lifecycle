@@ -43,6 +43,7 @@
 }
 .login-brand-content h1 span { color: #22d3ee; }
 .login-intro { margin: 0; color: #e2eaf5; line-height: 1.7; }
+.login-build { margin: 10px 0 0; color: #9fb4cf; font-size: .72rem; font-style: italic; letter-spacing: .3px; }
 .login-artwork {
   display: block;
   width: 100%;

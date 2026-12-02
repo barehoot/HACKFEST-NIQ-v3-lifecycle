@@ -305,7 +305,7 @@ namespace Talent360i
             StartPosition = FormStartPosition.CenterScreen;
             MaximizeBox = false;
             MinimizeBox = false;
-            ClientSize = new Size(420, 130);
+            ClientSize = new Size(420, 150);
             Label title = new Label();
             title.Text = "Starting Talent 360i...";
             title.Font = new Font("Segoe UI", 12f, FontStyle.Bold);
@@ -318,9 +318,15 @@ namespace Talent360i
             bar.Style = ProgressBarStyle.Marquee;
             bar.MarqueeAnimationSpeed = 30;
             bar.SetBounds(20, 92, 380, 18);
+            Label build = new Label();
+            build.Text = "Gamma version · test build";
+            build.Font = new Font("Segoe UI", 8f, FontStyle.Italic);
+            build.ForeColor = Color.DimGray;
+            build.SetBounds(20, 120, 380, 18);
             Controls.Add(title);
             Controls.Add(note);
             Controls.Add(bar);
+            Controls.Add(build);
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
         }
     }
