@@ -1,0 +1,89 @@
+{% extends 'base.html' %}{% set c = view.cycle %}{% set sim = view.sim %}
+{% from 'partials/proctor.html' import proctor with context %}
+{% block title %}Tier 2 · workplace simulation{% endblock %}{% block breadcrumb %}Assessment / Tier 2 workplace simulation{% endblock %}
+{% macro thread(s, live=False) %}
+<div class="sim-thread">
+  <div class="bubble agent"><small>AI assessor · task</small>{{ s.question_text }}</div>
+  {% set ns = namespace(probe=0) %}
+  {% for turn in s.turns %}
+    {% if turn.role == 'agent' %}{% set ns.probe = ns.probe + 1 %}
+    <div class="bubble agent"{% if live and loop.last %} id="latest"{% endif %}><small>AI assessor · follow-up {{ ns.probe }} of {{ s.max_probes }}</small>{{ turn.text }}</div>
+    {% else %}
+    <div class="bubble candidate"{% if live and loop.last %} id="latest"{% endif %}><small>You</small>{{ turn.text }}</div>
+    {% endif %}
+  {% endfor %}
+</div>
+{% endmacro %}
+{% block content %}
+{# Tier 2: workplace scenarios from the person's own work. The AI assessor probes each response (up to three
+   follow-ups) for the job skill and the capabilities the grade must show; nothing on the page says which.
+   Proctored like Tier 1; each scenario is time bound. #}
+{% if sim and proctoring %}{{ proctor(c.cap_cycle_id, 'interview', proctoring, '/cap/integrity/' ~ c.cap_cycle_id,
+                                      exit_url='/cap/cycles/' ~ c.cap_cycle_id ~ '/exit', home='/cap/cycles/' ~ c.cap_cycle_id) }}{% endif %}
+<div id="proctor-content">
+<div class="assessment-header"><div><p class="eyebrow">{{ c.cap_cycle_id }} · TIER 2 OF 4 · WORKPLACE SIMULATION</p><h1>Workplace simulation</h1>
+  <p>Work through each situation as you would on the job. After each response the AI assessor may ask up to three follow-up questions to understand what you would do, check, decide, say and document.</p></div>
+  {% if sim and sim.current %}<div class="timer" id="iv-timer" data-seconds="{{ view.seconds_left }}"><small>TIME LEFT · SCENARIO {{ sim.current.index }} ({{ (view.budget / 60)|int }} MIN)</small><b>--:--</b></div>{% endif %}</div>
+<div class="notice-card"><b>Answer in your own words.</b> Leaving the page, exiting full screen or a second display is a strike, copy and paste are blocked, and how each answer is typed is recorded. Be specific; the assessor looks for what you would actually do, not textbook answers. Don't include passwords or sensitive personal data.</div>
+
+{% if error %}<div class="flash err" role="alert">{{ error }}</div>{% endif %}
+{% if notice %}<div class="flash ok" role="status">{{ notice }}</div>{% endif %}
+
+{% if view.unavailable %}
+<div class="card empty-plan-card"><h2>No simulation this time</h2><p>{{ view.unavailable }}</p>
+  <form method="post" action="/cap/cycles/{{ c.cap_cycle_id }}/simulation/submit"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button" type="submit">Continue →</button></form></div>
+{% elif sim %}
+<ol class="sim-steps" aria-label="Scenarios">
+  {% for s in sim.scenarios %}
+  <li class="{{ 'done' if s.done else 'current' if sim.current and s.question_id == sim.current.question_id else '' }}">
+    <span>{{ '✓' if s.done else s.index }}</span><div><b>Scenario {{ s.index }}</b><small>{{ 'Complete' if s.done else 'In progress' if sim.current and s.question_id == sim.current.question_id else 'Up next' }}</small></div>
+  </li>
+  {% endfor %}
+</ol>
+
+{% for s in sim.scenarios if s.done %}
+<details class="card sim-done">
+  <summary><b>Scenario {{ s.index }} · {{ s.scenario_title }}</b> <span class="badge success">✓ Complete</span> <small>{{ s.responses }} response(s) · {{ s.probes_used }} follow-up(s) · {{ s.end_reason }}</small></summary>
+  {% if s.scenario %}<div class="sim-brief"><small>THE SITUATION</small><p>{{ s.scenario }}</p></div>{% endif %}
+  {{ thread(s) }}
+</details>
+{% endfor %}
+
+{% if sim.current %}{% set s = sim.current %}
+<article class="card sim-card">
+  <div class="sim-head"><span class="eyebrow">Scenario {{ s.index }} of {{ sim.scenarios|length }}</span>
+    <span class="sim-probes">Follow-ups used: <b>{{ s.probes_used }}</b> of {{ s.max_probes }}</span></div>
+  <h2>{{ s.scenario_title }}</h2>
+  {% if s.scenario %}<div class="sim-brief"><small>THE SITUATION</small><p>{{ s.scenario }}</p></div>{% endif %}
+  {{ thread(s, live=True) }}
+  <form method="post" action="/cap/cycles/{{ c.cap_cycle_id }}/simulation/respond" class="sim-form" id="iv-form" data-busy-label="The assessor is reading your response…">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="question_id" value="{{ s.question_id }}">
+    <input type="hidden" name="timed_out" value="">
+    <input type="hidden" name="paste_chars" value="0"><input type="hidden" name="paste_events" value="0"><input type="hidden" name="active_seconds" value="">
+    <input type="hidden" name="typed_chars" value=""><input type="hidden" name="inserted_chars" value=""><input type="hidden" name="corrections" value=""><input type="hidden" name="long_pauses" value="">
+    <label for="response"><b>{{ 'Your response to the follow-up' if s.turns and s.turns[-1].role == 'agent' else 'Your response' }}</b></label>
+    <textarea id="response" name="response" rows="7" maxlength="3000" placeholder="What would you do first, what would you check, who would you involve, what would you write, and why?"></textarea>
+    <div class="sim-actions"><small>The assessor may take a few seconds to reply.</small><button class="button" type="submit">Send response</button></div>
+  </form>
+  {% if s.responses %}
+  <form method="post" action="/cap/cycles/{{ c.cap_cycle_id }}/simulation/finish" class="sim-finish">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="question_id" value="{{ s.question_id }}">
+    <button class="link-button" type="submit">I've said all I can — finish this scenario</button>
+  </form>
+  {% endif %}
+</article>
+{% elif sim.all_done %}
+<article class="card sim-card sim-complete" id="latest">
+  <div class="empty-plan-icon">✓</div>
+  <h2>All scenarios complete</h2>
+  <p class="muted-copy">Submit to send the simulation to your assessor. You can't change your responses afterwards.</p>
+  <form method="post" action="/cap/cycles/{{ c.cap_cycle_id }}/simulation/submit" data-busy-label="The assessor is reviewing your simulation…">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button class="button" type="submit">Submit the simulation →</button>
+  </form>
+</article>
+{% endif %}
+{% endif %}
+</div>
+{% endblock %}
+{% block page_scripts %}<script src="{{ url_for('static', path='js/interview.js') }}"></script>{% if sim and proctoring %}<script src="{{ url_for('static', path='js/proctor.js') }}"></script>{% endif %}{% endblock %}

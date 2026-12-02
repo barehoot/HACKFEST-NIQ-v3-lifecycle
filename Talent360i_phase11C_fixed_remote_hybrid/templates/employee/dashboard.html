@@ -34,12 +34,12 @@
   <div class="card-label-row"><span>SKILLS &amp; CAPABILITY ASSESSMENT · {{ ac.current_band }} → {{ ac.target_band }}</span>
     <span class="{{ 'employee-ready' if ac.status in ('tier1', 'tier2') else 'status-dot' }}">{{ 'Ready' if ac.status in ('tier1', 'tier2') else ('● With your assessor' if ac.status == 'confirming' else '● Decided') }}</span></div>
   <div class="employee-assessment-icon">{{ icon("clipboard") }}</div>
-  <h2>{{ {1: 'Tier 1 · online test', 2: 'Tier 2 · AI interview', 3: 'Tier 3 · assessor check', 4: 'Result'}[assessment.tier] }}</h2>
-  <p>{% if ac.status == 'tier1' %}Job-skill questions for your role, capability questions with the C3 Responsible-AI gate, a data pack and two work tasks. Proctored: full screen, one display, no copy or paste.
-     {% elif ac.status == 'tier2' %}Short interviews with workplace scenarios from your own job skills, one per competency. Proctored like Tier 1.
+  <h2>{{ {1: 'Tier 1 · online test', 2: 'Tier 2 · workplace simulation', 3: 'Tier 3 · assessor check', 4: 'Result'}[assessment.tier] }}</h2>
+  <p>{% if ac.status == 'tier1' %}Timed questions, one per screen, then a data pack. Proctored: full screen, one display, no copy or paste.
+     {% elif ac.status == 'tier2' %}Realistic situations from your own work; the AI assessor asks follow-up questions. Proctored like Tier 1.
      {% elif ac.status == 'confirming' %}Your assessor is checking your scores and job-skill levels.
      {% else %}{{ assessment.verdict }}{% endif %}</p>
-  <a class="button employee-dashboard-action" href="{{ '/cap/cycles/' ~ ac.cap_cycle_id ~ ('/tier1' if ac.status == 'tier1' else '') }}">{{ 'Start Tier 1' if ac.status == 'tier1' else 'Open' }} <span>↗</span></a>
+  <a class="button employee-dashboard-action" href="{{ '/cap/cycles/' ~ ac.cap_cycle_id ~ {'tier1': '/tier1', 'tier2': '/simulation'}.get(ac.status, '') }}">{{ {'tier1': 'Start Tier 1', 'tier2': 'Start the simulation'}.get(ac.status, 'Open') }} <span>↗</span></a>
 </section>
 {% endif %}
 {% if not cycle %}{% if not assessment %}

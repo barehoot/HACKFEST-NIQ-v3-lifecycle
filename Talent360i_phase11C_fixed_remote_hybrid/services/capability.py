@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+import threading
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -312,8 +313,18 @@ def build_paper(cycle_id: str, framework_id: str, band_id: str, user_id: str | N
     pack_id = store.save_pack(band_id=band_id, seed=_seed_for(cycle_id), rows=rows, key=key)
     role, skill_items, job_skills = pick_skill_items(user_id) if user_id else (None, [], [])
     return {"items": chosen, "pack_id": pack_id, "needs_items": needs, "seeded_covers": sorted(map(list, seeded)),
-            "tasks": pick_work_tasks(cycle_id, framework_id, band_id),
+            "tasks": pick_work_tasks(cycle_id, framework_id, band_id, coding=needs_coding(job_skills)),
             "role": role, "skill_items": skill_items, "job_skills": job_skills}
+
+
+# A coding / SQL task only when the job profile asks for that kind of skill.
+CODING_SKILL_WORDS = ("sql", "python", "coding", "programming", "script", "automation", "automate", "power query",
+                      "rpa", "macro", "vba", "data wrangling", "machine learning", "low-code", "low code", "dax")
+
+
+def needs_coding(job_skills: list[dict] | None) -> bool:
+    names = " ".join(f" {str(s.get('skill') or '').lower()} " for s in job_skills or [])
+    return any(word in names for word in CODING_SKILL_WORDS)
 
 
 # ---------------------------------------------------------------------------
@@ -418,13 +429,16 @@ def work_task_bank() -> list[dict]:
         return []
 
 
-def pick_work_tasks(cycle_id: str, framework_id: str, band_id: str) -> list[dict]:
-    """One task per kind whose level range covers the expected level; deterministic per cycle."""
+def pick_work_tasks(cycle_id: str, framework_id: str, band_id: str, *, coding: bool = False) -> list[dict]:
+    """The coding / SQL task when the job profile needs it, at the expected level; deterministic per cycle.
+    Written communication is part of the Tier 2 simulation (a scenario asks for the message), not a task."""
     expect = store.expectations(framework_id, band_id)
     bank = work_task_bank()
     rng = random.Random(f"work:{cycle_id}")
     picked = []
     for kind, comp_id, code in WORK_KINDS:
+        if kind != "coding" or not coding:
+            continue
         exp = expect.get(comp_id)
         if not exp:
             continue
@@ -631,7 +645,14 @@ def tier1_paper(cycle_id: str, user: dict) -> dict:
               "pack": max(PACK_MIN_SECONDS, PACK_ROW_SECONDS * len(rows)) if rows else 0,
               "tasks": sum(t["seconds"] for t in tasks)}
     started = _tier1_started(cycle)
-    return {"cycle": cycle, "questions": questions, "pack_rows": rows,
+    # One question set: job-skill and capability questions mixed in a fixed per-cycle order, with nothing
+    # telling the person which is which (the scoring knows).
+    mixed = ([{"name": f"s_{q['question_id']}", "stem": q["stem"], "options": q["options"], "seconds": q["seconds"],
+               "sjt": False} for q in skill_questions]
+             + [{"name": f"q_{q['question_id']}", "stem": q["stem"], "options": q["options"], "seconds": q["seconds"],
+                 "sjt": q["item_type"] == "sjt"} for q in questions])
+    random.Random(f"order:{cycle['cap_cycle_id']}").shuffle(mixed)
+    return {"cycle": cycle, "questions": questions, "pack_rows": rows, "items": mixed,
             "pack_columns": seeded_mod.COLUMNS, "flag_choices": seeded_mod.FLAG_CHOICES, "tasks": tasks,
             "role": paper.get("role"), "skill_questions": skill_questions, "timing": timing,
             "elapsed": max(0, int((datetime.now(timezone.utc) - started).total_seconds()))}
@@ -740,10 +761,8 @@ def submit_tier1(cycle_id: str, answers: dict[str, str], flags: list[dict], user
     gate_cut = cut.get("gate") or {"policy_pct": 80, "sjt_pct": 70}
     passed = bool(policy) and bool(c3_sjt) and policy_pct >= gate_cut["policy_pct"] and sjt_pct >= gate_cut["sjt_pct"]
     store.set_gate(cycle_id, policy_pct, sjt_pct, passed)
-    # Every AI_INTERVIEW and DEEP competency gets a Tier 2 interview.
-    for comp_id, exp in expect.items():
-        if exp["depth"] in ("DEEP", "AI_INTERVIEW"):
-            store.ensure_interview(cycle_id, comp_id)
+    # Tier 2 is the workplace simulation (built when the person opens it), covering every AI_INTERVIEW and
+    # DEEP competency inside job-skill scenarios.
     tier1 = json.loads(cycle.get("tier1_json") or "{}")
     tier1["result"] = {"groups": summary, "gate": {"policy_pct": round(policy_pct, 1), "sjt_pct": round(sjt_pct, 1), "passed": passed},
                        "integrity": {k: int(v) for k, v in (integrity or {}).items() if str(v).isdigit()},
@@ -933,6 +952,279 @@ def verify_draft(draft: dict, transcript: list[dict], expected_level: int) -> li
     return failures
 
 
+# ---------------------------------------------------------------------------
+# Tier 2: the workplace simulation. Scenarios are built from the person's own job skills (Part A's weakest
+# and critical first); each also carries some of the pillar competencies the grade must show, and the last
+# asks for a written message (communication). The AI assessor probes up to three times per scenario. When it
+# is submitted, Agent 4 writes the job-skill evidence report and drafts each competency's 1-5 scores from
+# the scenario that carried it; the assessor confirms everything in Tier 3.
+# ---------------------------------------------------------------------------
+
+SIM_SCENARIOS = {"B": 3, "P": 4, "M": 4}
+SCENARIO_SECONDS = 600
+SIM_TIMEOUT = 180
+SIM_END = {**api_client.SCENARIO_END_REASONS, "time_up": "Time ran out for this scenario.",
+           "exited": "Ended when you chose Exit."}
+
+
+def _tier1(cycle: dict) -> dict:
+    return json.loads(cycle.get("tier1_json") or "{}") or {}
+
+
+def _save_tier2(cycle_id: str, tier2: dict) -> None:
+    tier1 = _tier1(store.get_cycle(cycle_id))
+    tier1["tier2"] = tier2
+    store.update_cycle(cycle_id, tier1_json=json.dumps(tier1))
+
+
+def scenario_count(band_id: str) -> int:
+    return SIM_SCENARIOS.get((band_id or "B")[:1], 3)
+
+
+def sim_capabilities(cycle: dict) -> list[dict]:
+    """The competencies the simulation must draw out: every DEEP / AI INTERVIEW one at the target grade,
+    plus C10 Communication (the written message)."""
+    fw = store.require_framework(cycle["framework_id"])
+    expect = store.expectations(fw["framework_id"], cycle["target_band"])
+    names = {c["comp_id"]: c["name"] for c in store.competencies(fw["framework_id"])}
+    wanted = [cid for cid, e in sorted(expect.items(), key=lambda kv: int(kv[0][1:])) if e["depth"] in ("DEEP", "AI_INTERVIEW")]
+    if "C10" in expect and "C10" not in wanted:
+        wanted.append("C10")
+    out = []
+    for cid in wanted:
+        level = expect[cid]["expected_level"]
+        anchor = store.anchors(fw["framework_id"], cid).get(level) or {}
+        out.append({"comp_id": cid, "name": names.get(cid, cid), "expected_level": level,
+                    "anchor": f"{anchor.get('hard', '')} {anchor.get('soft', '')}".strip()[:600]})
+    return out
+
+
+def _sim_cycle(tier2: dict) -> dict:
+    """The shape api_client.get_simulation() reads."""
+    return {"case_study": tier2.get("case_study"), "case_study_answers": tier2.get("state")}
+
+
+_SIM_LOCKS: dict[str, threading.Lock] = {}
+_SIM_LOCKS_GUARD = threading.Lock()
+BACKGROUND_PREPARE = True  # tests switch it off
+
+
+def prepare_simulation_soon(cycle_id: str) -> None:
+    """Right after Tier 1: write the scenarios in the background, so the simulation opens without a wait."""
+    if not BACKGROUND_PREPARE:
+        return
+
+    def run():
+        try:
+            prepare_simulation(store.get_cycle(cycle_id))
+        except Exception:  # noqa: BLE001 -- the page builds them on open instead
+            pass
+    threading.Thread(target=run, daemon=True, name=f"sim-{cycle_id}").start()
+
+
+def prepare_simulation(cycle: dict) -> dict:
+    """Builds the scenarios once (Agent 4). If they can't be built the simulation is marked unavailable and
+    the assessor scores the competencies directly. One build per cycle at a time."""
+    tier2 = _tier1(cycle).get("tier2") or {}
+    if tier2.get("case_study") or tier2.get("unavailable"):
+        return tier2
+    with _SIM_LOCKS_GUARD:
+        lock = _SIM_LOCKS.setdefault(cycle["cap_cycle_id"], threading.Lock())
+    with lock:
+        cycle = store.get_cycle(cycle["cap_cycle_id"])  # another request may have built them meanwhile
+        return _build_simulation(cycle)
+
+
+def _build_simulation(cycle: dict) -> dict:
+    tier1 = _tier1(cycle)
+    tier2 = tier1.get("tier2") or {}
+    if tier2.get("case_study") or tier2.get("unavailable"):
+        return tier2
+    role = (tier1.get("paper") or {}).get("role")
+    skills = tier1.get("skills") or []
+    score = {"by_skill": [{"skill": s["skill"], "pct": s["pct"], "is_critical": s["is_critical"],
+                           "target_proficiency_level": s["tested_level"]} for s in skills],
+             "overall_score_pct": round(sum(s["pct"] for s in skills) / len(skills), 1) if skills else None}
+    if not role:
+        tier2 = {"unavailable": "No job profile is on file, so there are no workplace scenarios; your assessor scores this part."}
+    else:
+        try:
+            result = api_client.backend_case_studies(role["role_id"], score, max_questions=scenario_count(cycle["target_band"]),
+                                                     capabilities=sim_capabilities(cycle), communication=True,
+                                                     timeout=SIM_TIMEOUT) or {}
+        except BackendAPIError:
+            result = {}
+        if result.get("case_studies"):
+            tier2 = {"case_study": result, "score": score,
+                     "state": {"mode": "simulation", "transcripts": {}, "completed": {}, "started": {}}}
+        else:
+            tier2 = {"unavailable": "The AI assessor couldn't prepare the scenarios; your assessor scores this part directly."}
+    _save_tier2(cycle["cap_cycle_id"], tier2)
+    return tier2
+
+
+def _require_simulation(cycle_id: str, user: dict) -> tuple[dict, dict]:
+    cycle = _cycle(cycle_id)
+    if user["id"] != cycle["user_id"]:
+        raise PermissionError("Access restricted")
+    if cycle["status"] != "tier2":
+        raise CapabilityError("CAP_STATUS", "The workplace simulation is not open for this assessment.", 409)
+    return cycle, prepare_simulation(cycle)
+
+
+def simulation_view(cycle_id: str, user: dict) -> dict:
+    cycle, tier2 = _require_simulation(cycle_id, user)
+    if tier2.get("unavailable"):
+        return {"cycle": cycle, "sim": None, "unavailable": tier2["unavailable"], "seconds_left": 0}
+    sim = api_client.get_simulation(_sim_cycle(tier2))
+    for s in sim["scenarios"]:
+        s["end_reason"] = SIM_END.get(tier2["state"]["completed"].get(s["question_id"]), s["end_reason"])
+    seconds_left = 0
+    current = sim["current"]
+    if current:
+        started = tier2["state"].setdefault("started", {})
+        if current["question_id"] not in started:
+            started[current["question_id"]] = store.now()
+            _save_tier2(cycle_id, tier2)
+        used = (datetime.now(timezone.utc) - datetime.fromisoformat(started[current["question_id"]])).total_seconds()
+        seconds_left = max(0, int(SCENARIO_SECONDS - used))
+    return {"cycle": cycle, "sim": sim, "unavailable": None, "seconds_left": seconds_left, "budget": SCENARIO_SECONDS}
+
+
+def simulation_respond(cycle_id: str, question_id: str, text: str, meta: dict | None, user: dict, *,
+                       timed_out: bool = False) -> None:
+    """Records a response, then asks the AI assessor for the next probe (or closes the scenario)."""
+    cycle, tier2 = _require_simulation(cycle_id, user)
+    if tier2.get("unavailable"):
+        raise CapabilityError("CAP_SIM", "There is no simulation to answer.", 409)
+    sim = api_client.get_simulation(_sim_cycle(tier2))
+    current = sim["current"]
+    if not current or current["question_id"] != question_id:
+        raise CapabilityError("CAP_SIM", "That scenario is not the one in progress.", 409)
+    state = tier2["state"]
+    turns = list(current["turns"])
+    text = str(text or "").strip()[:3000]
+    if text:
+        turns.append({"role": "candidate", "text": text, **({"meta": meta} if meta else {})})
+    elif not timed_out:
+        raise CapabilityError("CAP_ANSWER", "Write a response before sending it.")
+    if timed_out:
+        state["completed"][question_id] = "time_up"
+    elif current["probes_used"] >= current["max_probes"]:
+        state["completed"][question_id] = "probe_limit"
+    else:
+        case = next(cs for cs in tier2["case_study"]["case_studies"] if cs["question_id"] == question_id)
+        try:
+            result = api_client.backend_probe(case, turns) or {}
+        except BackendAPIError:
+            state["completed"][question_id] = "assessor_unavailable"
+        else:
+            question = " ".join(str(result.get("question") or "").split())[:400]
+            if result.get("action") == "probe" and question:
+                turns.append({"role": "agent", "text": question})
+            else:
+                state["completed"][question_id] = result.get("reason") or "sufficient_evidence"
+    state["transcripts"][question_id] = turns
+    _save_tier2(cycle_id, tier2)
+
+
+def simulation_finish(cycle_id: str, question_id: str, user: dict) -> None:
+    cycle, tier2 = _require_simulation(cycle_id, user)
+    sim = api_client.get_simulation(_sim_cycle(tier2))
+    current = sim["current"]
+    if not current or current["question_id"] != question_id or not current["responses"]:
+        raise CapabilityError("CAP_ANSWER", "Answer the scenario at least once before finishing it.")
+    tier2["state"]["completed"][question_id] = "ended_by_candidate"
+    _save_tier2(cycle_id, tier2)
+
+
+def _draft_from_scenario(cycle: dict, case: dict, turns: list[dict], comp: dict) -> str:
+    """Agent 4 drafts a competency's H1 / H2 / S1 from the scenario that carried it (verbatim quotes)."""
+    payload = _interview_payload(cycle, comp["comp_id"])
+    opening = f"{case.get('scenario', '')} {case['question_text']}".strip()[:3000]
+    transcript = ([{"role": "agent", "text": opening}]
+                  + [{"role": t["role"], "text": t["text"][:3000]} for t in turns])[:8]
+    try:
+        result = api_client.backend_cap_interview_draft({**payload, "transcript": transcript}) or {}
+    except BackendAPIError:
+        return "unavailable"
+    if result.get("generated_by") != "agent" or verify_draft(result, transcript, payload["band"]["expected_level"]):
+        return "rules"
+    for s in result["skills"]:
+        store.add_score(cycle["cap_cycle_id"], comp["comp_id"], s["skill_code"], s["score"], "ai_draft", scored_by="agent4",
+                        rationale=sanitise_text(s.get("why"), 400),
+                        evidence_refs=[{"kind": "quote", "scenario": case["question_id"], "text": sanitise_text(s["quote"], 300),
+                                        "anchor_level": s["anchor_level"]}])
+    return "agent"
+
+
+def simulation_submit(cycle_id: str, user: dict, *, end_reason: str | None = None) -> str:
+    """Closes the simulation (end_reason closes any open scenario: exit / strike limit), writes Agent 4's
+    evidence report and the competency drafts, updates the job-skill proposals, and moves to Tier 3."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from services import integrity, progression
+
+    cycle, tier2 = _require_simulation(cycle_id, user)
+    if tier2.get("unavailable"):
+        store.update_cycle(cycle_id, expect_status="tier2", status="confirming")
+        return "The workplace simulation was skipped; your assessor scores it directly."
+    sim = api_client.get_simulation(_sim_cycle(tier2))
+    if not sim["all_done"]:
+        if not end_reason:
+            raise CapabilityError("CAP_SIM", "Finish every scenario before submitting.")
+        for s in sim["scenarios"]:
+            tier2["state"]["completed"].setdefault(s["question_id"], end_reason)
+        sim = api_client.get_simulation(_sim_cycle(tier2))
+    cases = tier2["case_study"]["case_studies"]
+    transcripts = {s["question_id"]: s["turns"] for s in sim["scenarios"] if s["turns"]}
+    tier1 = _tier1(cycle)
+    role = (tier1.get("paper") or {}).get("role") or {}
+    evidence = None
+    if transcripts:
+        try:
+            evidence = api_client.backend_evidence(
+                cases, {q: next((t["text"] for t in ts if t["role"] == "candidate"), "") for q, ts in transcripts.items()},
+                tier2.get("score") or {}, role.get("role_id", ""), role.get("role_name", ""), cycle["target_band"],
+                transcripts=transcripts, timeout=SIM_TIMEOUT)
+        except BackendAPIError:
+            evidence = None
+    tier2["evidence"] = evidence
+    # Competency drafts, one per competency, from the scenario that carried it.
+    jobs = [(case, transcripts[case["question_id"]], comp) for case in cases if case["question_id"] in transcripts
+            for comp in case.get("capabilities") or []]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        drafted = list(pool.map(lambda job: (job[2]["comp_id"], _draft_from_scenario(cycle, *job)), jobs))
+    tier2["drafts"] = dict(drafted)
+    # Job skills: the simulation's evidence joins Part A, as in the skill assessment.
+    verdicts = {r["skill"]: r.get("verdict") for r in (evidence or {}).get("evidence_results") or []}
+    record = integrity.summary(cycle_id)
+    risk = record["risk"] if record and record.get("proctored") else None
+    for row in tier1.get("skills") or []:
+        verdict = verdicts.get(row["skill"])
+        if verdict is None:
+            continue
+        judged = row["judged"] if row.get("judged") is not None else row["pct"]
+        row["verdict"] = verdict
+        row["demonstrated"] = (judged >= progression.PASS_PCT and verdict in progression._GOOD_EVIDENCE
+                               and risk != "high")
+        row["proposed_level"] = (row["tested_level"] if row["demonstrated"]
+                                 else progression._shown_level(row["tested_level"], judged, verdict))
+    tier1["tier2"] = tier2
+    store.update_cycle(cycle_id, tier1_json=json.dumps(tier1))
+    integrity.refresh(integrity_subject(store.get_cycle(cycle_id)))  # typing signals are final now
+    store.update_cycle(cycle_id, expect_status="tier2", status="confirming")
+    governance.record_audit(user["id"], user["role"], "cap_simulation_submitted", f"/cap/cycles/{cycle_id}/simulation",
+                            details={"scenarios": len(cases), "evidence": evidence is not None, "end": end_reason})
+    return "Your workplace simulation is submitted. Your assessor reviews it next (Tier 3)."
+
+
+def integrity_subject(cycle: dict) -> dict:
+    """The cycle as the proctoring rules read it (its id, person, assessor and simulation answers)."""
+    tier2 = _tier1(cycle).get("tier2") or {}
+    return {**cycle, "cycle_id": cycle["cap_cycle_id"], "case_study_answers": tier2.get("state") or {}}
+
+
 def exit_stage(cycle_id: str, user: dict) -> str:
     """The person chose Exit inside a proctored stage: the open interviews close on what was said so far
     (Tier 1 exits by submitting its form). Recorded on the proctoring timeline."""
@@ -942,8 +1234,8 @@ def exit_stage(cycle_id: str, user: dict) -> str:
     if user["id"] != cycle["user_id"]:
         raise PermissionError("Access restricted")
     if cycle["status"] == "tier2":
-        integrity.record({**cycle, "cycle_id": cycle_id}, "interview", [{"kind": "exited"}])
-        return end_for_integrity(cycle_id, "interview", user)
+        integrity.record(integrity_subject(cycle), "interview", [{"kind": "exited"}])
+        simulation_submit(cycle_id, user, end_reason="exited")
     return f"/cap/cycles/{cycle_id}"
 
 
@@ -955,6 +1247,8 @@ def end_for_integrity(cycle_id: str, stage: str, user: dict) -> str:
         raise PermissionError("Access restricted")
     if stage == "tier1" and cycle["status"] == "tier1":
         submit_tier1(cycle_id, {}, [], user)
+    elif stage == "interview" and cycle["status"] == "tier2" and not store.interviews(cycle_id):
+        simulation_submit(cycle_id, user, end_reason="integrity_limit")  # the workplace simulation
     elif stage == "interview" and cycle["status"] == "tier2":
         for comp_id, iv in store.interviews(cycle_id).items():
             if iv["status"] != "open":
@@ -1034,7 +1328,19 @@ def confirm_view(cycle_id: str, user: dict) -> dict:
 
     tier1 = json.loads(cycle.get("tier1_json") or "{}") or {}
     work = tier1.get("work") or {}
+    # Tier 2: which simulation scenario carried each competency, with its conversation (the evidence).
+    tier2 = tier1.get("tier2") or {}
+    state = tier2.get("state") or {}
+    sim_by_comp = {}
+    for case in (tier2.get("case_study") or {}).get("case_studies") or []:
+        for cap in case.get("capabilities") or []:
+            sim_by_comp[cap["comp_id"]] = {"title": case.get("scenario_title"), "scenario": case.get("scenario"),
+                                           "question": case.get("question_text"), "skill": case.get("skill"),
+                                           "turns": (state.get("transcripts") or {}).get(case["question_id"]) or []}
+    for comp in comps:
+        comp["simulation"] = sim_by_comp.get(comp["comp_id"])
     return {"cycle": cycle, "comps": comps, "readiness": band_readiness(cycle_id), "gate": store.get_gate(cycle_id),
+            "sim_unavailable": tier2.get("unavailable"), "evidence": tier2.get("evidence"),
             "attempt": store.get_attempt(cycle_id), "framework": fw, "work": list(work.values()),
             "job_skills": job_skill_rows(tier1), "role": (tier1.get("paper") or {}).get("role"),
             "proctoring": integrity.summary(cycle_id), "integrity_events": integrity.timeline(cycle_id),

@@ -199,9 +199,10 @@ async def cap_tier1_submit(request: Request, cycle_id: str, user: dict = Depends
     except CapabilityError as exc:
         flash(request, str(exc))
         return RedirectResponse(f"/cap/cycles/{security.clean_form_text(cycle_id, 40)}", status_code=303)
+    capability.prepare_simulation_soon(security.clean_form_text(cycle_id, 40))
     flash(request, LIMIT_FLASH if integrity.locked(security.clean_form_text(cycle_id, 40)) else
-          "You exited Tier 1; your answers were submitted as they stood. Next: Tier 2, the interview."
-          if form.get("exit") else "Tier 1 is submitted. Next: Tier 2, the interview, one competency at a time.")
+          "You exited Tier 1; your answers were submitted as they stood. Next: Tier 2, the workplace simulation."
+          if form.get("exit") else "Tier 1 is submitted. Next: Tier 2, the workplace simulation.")
     return RedirectResponse(f"/cap/cycles/{security.clean_form_text(cycle_id, 40)}", status_code=303)
 
 
@@ -224,6 +225,72 @@ def cap_interview(request: Request, cycle_id: str, comp_id: str, user: dict = De
                   proctoring=integrity.client_view(cycle_id, "interview"))
 
 
+# ---------------------------------------------------------------------------
+# Tier 2 workplace simulation (proctored; stage "interview" on the integrity record)
+# ---------------------------------------------------------------------------
+
+def simulation_page(request: Request, cycle_id: str, user: dict, status_code: int = 200, error: str | None = None):
+    view = _guard(lambda: capability.simulation_view(cycle_id, user))
+    return render(request, "capability/simulation.html", status_code=status_code, view=view, error=error,
+                  notice=pop_flash(request), proctoring=integrity.client_view(cycle_id, "interview"))
+
+
+@router.get("/cap/cycles/{cycle_id}/simulation")
+def cap_simulation(request: Request, cycle_id: str, user: dict = Depends(auth.require_user)):
+    cycle_id = security.clean_form_text(cycle_id, 40)
+    cycle = store.get_cycle(cycle_id)
+    if cycle and cycle["user_id"] == user["id"] and cycle["status"] == "tier2" and integrity.locked(cycle_id):
+        return _end_for_integrity(request, cycle_id, "interview", user)
+    try:
+        return simulation_page(request, cycle_id, user)
+    except CapabilityError as exc:
+        flash(request, str(exc))
+        return RedirectResponse(f"/cap/cycles/{cycle_id}", status_code=303)
+
+
+@router.post("/cap/cycles/{cycle_id}/simulation/respond")
+async def cap_simulation_respond(request: Request, cycle_id: str, user: dict = Depends(auth.require_user)):
+    form = await request.form()
+    security.validate_csrf(request, form.get("csrf_token", ""))
+    cycle_id = security.clean_form_text(cycle_id, 40)
+    # Browser typing telemetry for the AI-use check (as in the skill assessment); anything malformed is dropped.
+    meta = {k: min(int(str(form.get(k))), cap) for k, cap in (
+        ("paste_chars", 100_000), ("paste_events", 1_000), ("active_seconds", 86_400), ("typed_chars", 100_000),
+        ("inserted_chars", 100_000), ("corrections", 100_000), ("long_pauses", 1_000)) if str(form.get(k) or "").strip().isdigit()}
+    try:
+        _guard(lambda: capability.simulation_respond(
+            cycle_id, security.clean_form_text(form.get("question_id"), 120), security.clean_multiline_text(form.get("response"), 3000),
+            meta, user, timed_out=bool(form.get("timed_out"))))
+    except CapabilityError as exc:
+        return simulation_page(request, cycle_id, user, status_code=_error_status(exc), error=str(exc))
+    return RedirectResponse(f"/cap/cycles/{cycle_id}/simulation#latest", status_code=303)
+
+
+@router.post("/cap/cycles/{cycle_id}/simulation/finish")
+def cap_simulation_finish(request: Request, cycle_id: str, question_id: Annotated[str, Form()] = "",
+                          csrf_token: Annotated[str, Form()] = "", user: dict = Depends(auth.require_user)):
+    security.validate_csrf(request, csrf_token)
+    cycle_id = security.clean_form_text(cycle_id, 40)
+    try:
+        _guard(lambda: capability.simulation_finish(cycle_id, security.clean_form_text(question_id, 120), user))
+    except CapabilityError as exc:
+        return simulation_page(request, cycle_id, user, status_code=_error_status(exc), error=str(exc))
+    return RedirectResponse(f"/cap/cycles/{cycle_id}/simulation#latest", status_code=303)
+
+
+@router.post("/cap/cycles/{cycle_id}/simulation/submit")
+def cap_simulation_submit(request: Request, cycle_id: str, csrf_token: Annotated[str, Form()] = "",
+                          user: dict = Depends(auth.require_user)):
+    security.validate_csrf(request, csrf_token)
+    cycle_id = security.clean_form_text(cycle_id, 40)
+    try:
+        notice = _guard(lambda: capability.simulation_submit(cycle_id, user))
+    except CapabilityError as exc:
+        return simulation_page(request, cycle_id, user, status_code=_error_status(exc), error=str(exc))
+    flash(request, notice)
+    return RedirectResponse(f"/cap/cycles/{cycle_id}", status_code=303)
+
+
 @router.post("/cap/cycles/{cycle_id}/exit")
 def cap_exit(request: Request, cycle_id: str, csrf_token: Annotated[str, Form()] = "", user: dict = Depends(auth.require_user)):
     """Exit from inside the proctored interview (offered on every warning and pause screen)."""
@@ -232,7 +299,7 @@ def cap_exit(request: Request, cycle_id: str, csrf_token: Annotated[str, Form()]
         target = _guard(lambda: capability.exit_stage(security.clean_form_text(cycle_id, 40), user))
     except CapabilityError as exc:
         raise HTTPException(_error_status(exc), str(exc)) from None
-    flash(request, "You exited the interview. What you answered was kept and goes to your assessor.")
+    flash(request, "You exited the workplace simulation. What you answered was kept and goes to your assessor.")
     return RedirectResponse(target, status_code=303)
 
 
@@ -257,7 +324,7 @@ async def cap_integrity_events(request: Request, cycle_id: str, user: dict = Dep
     if not cycle or cycle["user_id"] != user["id"] or cycle["status"] != integrity.CAP_STAGE_STATUS[stage]:
         return JSONResponse({"ignored": True})  # e.g. a closing page's beacon after the stage moved on
     events = payload.get("events") if isinstance(payload.get("events"), list) else []
-    result = integrity.record({**cycle, "cycle_id": cycle["cap_cycle_id"]}, stage, events)
+    result = integrity.record(capability.integrity_subject(cycle), stage, events)
     if result["limit"]:
         governance.record_audit(user["id"], user["role"], "integrity_strike_limit", f"/cap/integrity/{cycle['cap_cycle_id']}",
                                 details={"stage": stage, "strikes": result["strikes"]})

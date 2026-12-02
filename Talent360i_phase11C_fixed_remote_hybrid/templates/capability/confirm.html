@@ -27,12 +27,13 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   {% if view.job_skills %}
   <section class="lc-section lc-card"><div class="lc-card-head"><div><h2>Job skills{% if view.role %} · {{ view.role.role_name }}{% endif %}</h2>
-    <p>Part A of Tier 1, by skill, each in its capability. Proposed level = the level tested when the pass mark was met, otherwise the level the score supports (as in the skill assessment).</p></div></div>
+    <p>Tier 1 questions and the Tier 2 simulation evidence, by skill, each in its capability. Proposed level = the level tested when the pass mark was met and the simulation showed the skill, otherwise the level the evidence supports (as in the skill assessment).{% if view.sim_unavailable %} Simulation: {{ view.sim_unavailable }}{% endif %}</p></div></div>
     <div class="table-wrap"><table><thead><tr><th>Skill</th><th>Capability</th><th>Part A</th><th>Tested</th><th>Before</th><th>Proposed</th><th>Your level</th><th>Reason (needed when you change it)</th></tr></thead><tbody>
     {% for s in view.job_skills %}
       <tr><td><b>{{ s.skill }}</b>{% if s.is_critical %}<small>Critical skill</small>{% endif %}</td>
         <td>{{ cap_chip(s.comp_id|cap_label if s.comp_id else '') }}</td>
         <td>{{ s.correct }}/{{ s.total }} · {{ s.pct|round|int }}%{% if s.judged is not none %} <small>(judged {{ s.judged|round|int }}%)</small>{% endif %}
+          {% if s.verdict %}<br><small>Simulation: {{ s.verdict|replace('_', ' ') }}</small>{% endif %}
           <br><span class="sig {{ 'tone-good' if s.demonstrated else 'tone-warn' }}">{{ 'shown' if s.demonstrated else 'not shown' }}</span></td>
         <td>L{{ s.tested_level }}</td><td>{{ 'L' ~ s.previous_level if s.previous_level is not none else '—' }}</td>
         <td>L{{ s.proposed_level }}</td>
@@ -47,7 +48,11 @@
       <p>Expected L{{ comp.expected_level }} · {{ comp.question }}</p></div></div>
     <div class="anchor-grid">{% for lv, a in comp.anchors %}<div class="anchor {{ 'mid' if lv == comp.expected_level else '' }}"><b>Score {{ 1 if lv < comp.expected_level else (3 if lv == comp.expected_level else 5) }} · L{{ lv }}</b>
       {% if a %}<p><i>Hard:</i> {{ a.hard }}</p><p><i>Soft:</i> {{ a.soft }}</p>{% endif %}</div>{% endfor %}</div>
-    {% if comp.interview and comp.interview.transcript %}
+    {% if comp.simulation %}{% set sm = comp.simulation %}
+    <details><summary>Workplace simulation: {{ sm.title }} ({{ sm.skill }}, {{ sm.turns|selectattr('role', 'equalto', 'candidate')|list|length }} response(s))</summary>
+      {% if sm.scenario %}<p><i>{{ sm.scenario }}</i></p>{% endif %}<p><b>Task:</b> {{ sm.question }}</p>
+      {% for t in sm.turns %}<p><b>{{ 'Assessor' if t.role == 'agent' else 'Candidate' }}:</b> {{ t.text }}</p>{% endfor %}</details>
+    {% elif comp.interview and comp.interview.transcript %}
     <details><summary>Interview transcript ({{ comp.interview.status }}{{ ', rules: no AI draft' if comp.interview.generated_by == 'rules' else '' }})</summary>
       {% for t in comp.interview.transcript %}<p><b>{{ 'Q' if t.role == 'agent' else 'A' }}:</b> {{ t.text }}</p>{% endfor %}</details>
     {% elif comp.depth != 'AUTOMATED' %}<p class="lc-meta">No interview transcript{{ ' (the AI interviewer was unavailable)' if comp.interview and comp.interview.status == 'failed' else '' }}. Score from other evidence (work records, observation).</p>{% endif %}

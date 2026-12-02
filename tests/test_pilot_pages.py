@@ -18,39 +18,55 @@ ROOT = Path(__file__).resolve().parent.parent
 @pytest.fixture(scope="module")
 def site(portal):  # noqa: F811
     _load("seed_capability_for_pages_test", ROOT / "scripts" / "seed_capability.py").load()
-    turns = {"n": 0}
-
-    def turn(payload):
-        turns["n"] += 1
-        if not payload["transcript"]:
-            return {"question": f"Tell me about {payload['comp']['name']} in your work.", "done": False, "generated_by": "agent"}
-        return {"question": "", "done": True, "generated_by": "agent"}
 
     def draft(payload):
         said = next(t["text"] for t in payload["transcript"] if t["role"] == "candidate")
         level = payload["band"]["expected_level"]
         return {"generated_by": "agent", "skills": [{"skill_code": c, "score": 3, "quote": said[:60], "anchor_level": level, "why": "w"}
                                                     for c in ("H1", "H2", "S1")]}
-    portal.api_client.backend_cap_interview_turn = turn
     portal.api_client.backend_cap_interview_draft = draft
-    REVIEWS.clear()
-
-    def written(task, text):
-        REVIEWS.append(("written", task["title"], text))
-        return {"generated_by": "agent", "scores": {"structure": 4, "evidence": 3, "audience_clarity": 3, "action": 3},
-                "average": 3.25, "verdict": "partially_meets", "summary": "Clear escalation with numbers.",
-                "strengths": ["States the drop"], "issues": [], "flags": []}
+    CALLS.clear()
 
     def code(challenge, text, language):
-        REVIEWS.append(("code", challenge["title"], language))
+        CALLS.append(("code", challenge["title"], language))
         return {"generated_by": "agent", "scores": {"correctness": 4, "approach": 4, "code_quality": 4, "edge_cases": 3},
                 "average": 3.75, "verdict": "meets", "summary": "Correct outer join.", "strengths": [], "issues": [], "flags": []}
-    portal.api_client.backend_written_review = written
     portal.api_client.backend_code_review = code
+
+    # Agent 4's workplace simulation: job-skill scenarios that also carry the grade's competencies.
+    def case_studies(role_id, score, max_questions=3, capabilities=None, communication=False, timeout=None):
+        CALLS.append(("cases", role_id, max_questions, [c["comp_id"] for c in capabilities or []], communication))
+        skills = [s["skill"] for s in score["by_skill"]] or ["Skill A"]
+        groups = [[] for _ in range(max_questions)]
+        for i, cap in enumerate(capabilities or []):
+            groups[i % max_questions].append({k: cap[k] for k in ("comp_id", "name", "expected_level")})
+        return {"case_studies": [{"question_id": f"CS-{role_id}-{i}", "skill": skills[i % len(skills)], "target_proficiency_level": 3,
+                                  "is_critical": False, "scenario_title": f"Month-end issue {i + 1}",
+                                  "scenario": "A supplier statement doesn't match the ledger two days before close.",
+                                  "question_text": "Walk me through what you would do.", "evidence_targets": ["checks the ledger"],
+                                  "max_probes": 3, "capabilities": groups[i], "communication": communication and i == max_questions - 1}
+                                 for i in range(max_questions)]}
+
+    def probe(case, turns):
+        CALLS.append(("probe", case["question_id"], len(turns)))
+        if len(turns) == 1:
+            return {"action": "probe", "question": "The supplier pushes back. What do you say?"}
+        return {"action": "complete", "reason": "sufficient_evidence"}
+
+    def evidence(cases, answers, score, role_id, role_name, role_grade, transcripts=None, timeout=None):
+        CALLS.append(("evidence", len(transcripts or {})))
+        return {"evidence_results": [{"skill": "Skill A", "verdict": "strong_evidence"},
+                                     {"skill": "Skill B", "verdict": "no_evidence"}]}
+    portal.api_client.backend_case_studies = case_studies
+    portal.api_client.backend_probe = probe
+    portal.api_client.backend_evidence = evidence
+    from services import capability
+    capability.BACKGROUND_PREPARE = False  # the tests open the simulation themselves
     return portal
 
 
-REVIEWS = []
+CALLS = []
+ANSWER = "I would reconcile the supplier statement to the ledger first and write to the supplier with the variance."
 
 
 def _bank(site, qid, skill):
@@ -62,16 +78,20 @@ def _bank(site, qid, skill):
     assert site.db.decide_bank_question(qid, "approved", "S-ONE")
 
 
+def _start(site, manager, person_id):
+    mgr = site.login(manager)
+    token = _token(mgr, "/cap/cycles")
+    assert mgr.post("/cap/bands", data={"person": person_id, "band_id": "B3", "csrf_token": token}).status_code == 303
+    started = mgr.post("/cap/cycles", data={"person_id": person_id, "target_band": "", "assessor_id": "L-ONE", "csrf_token": token})
+    assert started.status_code == 303, started.text[:500]
+    return mgr, token, started.headers["location"].rsplit("/", 1)[-1]
+
+
 def test_full_capability_cycle_through_the_pages(site):
-    # One assessment gauges the job skills too: Part A uses the SME-approved bank for the job profile.
+    # One assessment gauges the job skills too: the questions mix the SME-approved bank for the job profile in.
     _bank(site, "QB-PA1", "Skill A")
     _bank(site, "QB-PB1", "Skill B")
-    mgr = site.login("mgr.one")
-    token = _token(mgr, "/cap/cycles")
-    assert mgr.post("/cap/bands", data={"person": "E-C", "band_id": "B3", "csrf_token": token}).status_code == 303
-    started = mgr.post("/cap/cycles", data={"person_id": "E-C", "target_band": "", "assessor_id": "L-ONE", "csrf_token": token})
-    assert started.status_code == 303, started.text[:500]
-    cycle_id = started.headers["location"].rsplit("/", 1)[-1]
+    mgr, token, cycle_id = _start(site, "mgr.one", "E-C")
     assert "Tier 1 test to sit" in mgr.get("/cap/cycles").text
 
     emp = site.login("emp.c")
@@ -82,61 +102,64 @@ def test_full_capability_cycle_through_the_pages(site):
     # Exam mode: only the test on screen, proctored like the skill assessment.
     assert 'id="sidebar"' not in paper.text and "exam-mode" in paper.text and "Assessment in progress" in paper.text
     assert f'data-endpoint="/cap/integrity/{cycle_id}"' in paper.text and "proctor.js" in paper.text
-    # One question per screen with a navigator, then the data pack, then the work tasks, each part time bound.
+    # One question per screen with a navigator, then the data pack; each part time bound.
     assert "tier1.js" in paper.text and "Part 1 · Questions" in paper.text and "Part 2 · Data pack" in paper.text
     assert paper.text.count('class="question-panel"') == paper.text.count('data-question="') > 2  # one screen each
-    assert paper.text.count('class="task-panel"') == paper.text.count('data-task="') == 2
-    assert "JOB SKILL · C4" in paper.text and re.search(r'data-phase="questions" data-seconds="\d+"', paper.text)
+    assert re.search(r'data-phase="questions" data-seconds="\d+"', paper.text)
+    # Nothing tells the person which questions are job-skill and which are capability ones.
+    for label in ("JOB SKILL", "Job skills", "KNOWLEDGE", "SITUATIONAL JUDGEMENT", "Responsible-AI gate", "C3 gate"):
+        assert label not in paper.text, label
     assert sorted(re.findall(r'name="s_(QB-P[AB]1)"', paper.text)) == ["QB-PA1"] * 4 + ["QB-PB1"] * 4
     assert "right" in paper.text and 'value="A"' in paper.text and "correct_option" not in paper.text
+    # No coding / SQL task: this job profile doesn't call for one; no separate written task (it's in the simulation).
+    assert 'class="task-panel"' not in paper.text and "work_" not in paper.text
     csrf = _token(emp, "/cap/my")
     beat = emp.post(f"/cap/integrity/{cycle_id}", json={"csrf_token": csrf, "stage": "tier1", "events": [{"kind": "rules_accepted"}]})
     assert beat.status_code == 200 and beat.json()["strikes"] == 0
-    form = {"csrf_token": csrf, "pledge": "1", "integrity_away": "0", "integrity_paste": "0",
-            "s_QB-PA1": "A", "s_QB-PB1": "C"}  # Skill A right, Skill B wrong
+    form = {"csrf_token": csrf, "s_QB-PA1": "A", "s_QB-PB1": "C"}  # Skill A right, Skill B wrong
     for qid in set(re.findall(r'name="q_([A-Z0-9-]+)"', paper.text)):
         form[f"q_{qid}"] = "B"  # every starter policy / SJT key is B
-    # Part 3: one communication and one coding task, picked for B3's expected C10 / C2 levels (L2).
-    assert "Part 3 · Work tasks" in paper.text
-    tasks = re.findall(r'name="work_(WT-[A-Z]+-\d+)"', paper.text)
-    assert sorted(t.split("-")[1] for t in tasks) == ["COD", "COM"]
-    for task in tasks:
-        form[f"work_{task}"] = ("SELECT i.invoice_id\nFROM invoices i\nLEFT JOIN purchase_orders p ON p.po_number = i.po_number"
-                                if "COD" in task else "Subject: store count drop. " * 12)
-        form[f"work_lang_{task}"] = "sql"
     assert emp.post(f"/cap/cycles/{cycle_id}/tier1", data=form).status_code == 303
-    assert sorted(kind for kind, _, _ in REVIEWS) == ["code", "written"]
     from services import capability_store as store
     import json as _json
     skills = {s["skill"]: s for s in _json.loads(store.get_cycle(cycle_id)["tier1_json"])["skills"]}
     assert skills["Skill A"]["demonstrated"] and skills["Skill A"]["proposed_level"] == 3 and skills["Skill A"]["comp_id"] == "C4"
     assert not skills["Skill B"]["demonstrated"] and skills["Skill B"]["proposed_level"] < 3
-    work = {(r["comp_id"], r["skill_code"]): r for r in store.scores(cycle_id) if r["scored_by"] == "work_task"}
-    assert work[("C10", "H1")]["score"] == 3 and work[("C2", "H2")]["score"] == 4  # B3: AUTOMATED, so 'auto'
-    assert {r["source"] for r in work.values()} == {"auto"}
+
+    # Tier 2: the workplace simulation (B3: three scenarios), probed by the AI assessor.
     card = emp.get(f"/cap/cycles/{cycle_id}")
-    assert card.status_code == 200 and "Tier 2" in card.text
-    assert "Tier 2 · AI interview" in card.text and "Skill A" in card.text  # the four tiers and the job skills
-    for comp in re.findall(rf'/cap/cycles/{cycle_id}/interview/(C\d+)', card.text):
-        page = emp.get(f"/cap/cycles/{cycle_id}/interview/{comp}")
-        if page.status_code != 200:
-            continue
-        assert 'id="sidebar"' not in page.text and f'data-endpoint="/cap/integrity/{cycle_id}"' in page.text
-        reply = emp.post(f"/cap/cycles/{cycle_id}/interview/{comp}",
-                         data={"answer": "I held a release when the share trend jumped and I traced the cause to a mapping error.",
-                               "csrf_token": _token(emp, "/cap/my")})
-        assert reply.status_code == 303
-    from services import capability_store as store
-    assert store.get_cycle(cycle_id)["status"] == "confirming"
+    assert "Tier 2 · workplace simulation" in card.text and f"/cap/cycles/{cycle_id}/simulation" in card.text
+    page = emp.get(f"/cap/cycles/{cycle_id}/simulation")
+    assert page.status_code == 200 and 'id="sidebar"' not in page.text and 'id="iv-timer"' in page.text
+    assert f'data-endpoint="/cap/integrity/{cycle_id}"' in page.text and "Scenario 1 of 3" in page.text
+    cases = next(c for c in CALLS if c[0] == "cases")
+    assert cases[2] == 3 and cases[4] is True and "C10" in cases[3]  # by grade; written message; communication probed
+    assert "Communication &amp; Influence" not in page.text  # the competencies probed are never named to the person
+    for _ in range(3):
+        sim = emp.get(f"/cap/cycles/{cycle_id}/simulation").text
+        qid = re.search(r'name="question_id" value="([^"]+)"', sim).group(1)
+        first = emp.post(f"/cap/cycles/{cycle_id}/simulation/respond",
+                         data={"csrf_token": _token(emp, "/cap/my"), "question_id": qid, "response": ANSWER, "typed_chars": "120"})
+        assert first.status_code == 303
+        assert "The supplier pushes back" in emp.get(f"/cap/cycles/{cycle_id}/simulation").text  # the probe
+        emp.post(f"/cap/cycles/{cycle_id}/simulation/respond",
+                 data={"csrf_token": _token(emp, "/cap/my"), "question_id": qid, "response": ANSWER + " Then I escalate."})
+    assert "All scenarios complete" in emp.get(f"/cap/cycles/{cycle_id}/simulation").text
+    done = emp.post(f"/cap/cycles/{cycle_id}/simulation/submit", data={"csrf_token": _token(emp, "/cap/my")})
+    assert done.status_code == 303 and store.get_cycle(cycle_id)["status"] == "confirming"
+    drafts = {(r["comp_id"], r["skill_code"]) for r in store.scores(cycle_id) if r["source"] == "ai_draft"}
+    assert ("C10", "S1") in drafts  # Agent 4 drafted the competencies from the scenario that carried them
+    skills = {s["skill"]: s for s in _json.loads(store.get_cycle(cycle_id)["tier1_json"])["skills"]}
+    assert skills["Skill A"]["verdict"] == "strong_evidence" and skills["Skill A"]["demonstrated"]
 
     lead = site.login("leader.one")
     confirm = lead.get(f"/cap/cycles/{cycle_id}/confirm")
-    assert confirm.status_code == 200 and "Confirm scores" in confirm.text and "Work task" in confirm.text
+    assert confirm.status_code == 200 and "Confirm scores" in confirm.text and "Workplace simulation: Month-end issue" in confirm.text
     assert "TIER 3 OF 4" in confirm.text and "Job skills" in confirm.text and "Assessment integrity" in confirm.text
     fields = {"csrf_token": _token(lead, "/cap/my")}
     for name in set(re.findall(r'name="(score_C\d+_(?:H1|H2|S1))"', confirm.text)):
         fields[name] = "3"
-        fields[name.replace("score_", "reason_")] = "Seen in the interview and in real work records."
+        fields[name.replace("score_", "reason_")] = "Seen in the simulation and in real work records."
     # Tier 3, job skills: a level different from the proposal needs a reason.
     refused = lead.post(f"/cap/cycles/{cycle_id}/confirm", data={**fields, "skill_level_0": "4"})
     assert refused.status_code == 400 and "Say why Skill A is L4" in refused.text
@@ -159,17 +182,23 @@ def test_full_capability_cycle_through_the_pages(site):
     assert "Skills &amp; capabilities" in skills and ">Capability<svg" not in skills.replace("\n", "").replace(" ", "")
 
 
+def test_coding_task_only_when_the_job_profile_needs_it(site):
+    from services import capability
+    assert capability.needs_coding([{"skill": "SQL & Data Wrangling"}]) and capability.needs_coding([{"skill": "Python programming"}])
+    assert not capability.needs_coding([{"skill": "Invoice Processing (PO & non-PO)"}, {"skill": "Vendor communication"}])
+    fw = capability.store.require_framework()
+    assert [t["kind"] for t in capability.pick_work_tasks("CC-X", fw["framework_id"], "B3", coding=True)] == ["coding"]
+    assert capability.pick_work_tasks("CC-X", fw["framework_id"], "B3", coding=False) == []
+    assert capability.scenario_count("B3") == 3 and capability.scenario_count("P6") == 4 and capability.scenario_count("M5") == 4
+
+
 def test_capability_tiers_are_proctored_with_the_same_strike_rules(site, monkeypatch):
-    """Tier 1 and the Tier 2 interview use the skill assessment's proctoring: strikes, the limit ends
+    """Tier 1 and the Tier 2 simulation use the skill assessment's proctoring: strikes, the limit ends
     the stage, and a high-risk record holds the decision unless the assessor overrides it in writing."""
     from services import capability_store as store
     from services import integrity
     monkeypatch.setattr(integrity, "EPISODE_SECONDS", 0)
-    mgr = site.login("mgr.one")
-    token = _token(mgr, "/cap/cycles")
-    assert mgr.post("/cap/bands", data={"person": "E-B", "band_id": "B3", "csrf_token": token}).status_code == 303
-    started = mgr.post("/cap/cycles", data={"person_id": "E-B", "target_band": "", "assessor_id": "L-ONE", "csrf_token": token})
-    cycle_id = started.headers["location"].rsplit("/", 1)[-1]
+    mgr, token, cycle_id = _start(site, "mgr.one", "E-B")
     emp = site.login("emp.b")
     assert emp.get(f"/cap/cycles/{cycle_id}/tier1").status_code == 200
     csrf = _token(emp, "/cap/my")
@@ -187,9 +216,8 @@ def test_capability_tiers_are_proctored_with_the_same_strike_rules(site, monkeyp
     reopened = emp.get(f"/cap/cycles/{cycle_id}/tier1")
     assert reopened.status_code == 303 and store.get_cycle(cycle_id)["status"] == "tier2"
     assert integrity.summary(cycle_id)["risk"] == "high"
-    # The interview is locked too: it closes and moves on to the assessor.
-    comp = next(iter(store.interviews(cycle_id)))
-    assert emp.get(f"/cap/cycles/{cycle_id}/interview/{comp}").status_code == 303
+    # The simulation is locked too: it closes as it stands and moves on to the assessor.
+    assert emp.get(f"/cap/cycles/{cycle_id}/simulation").status_code == 303
     assert store.get_cycle(cycle_id)["status"] == "confirming"
     lead = site.login("leader.one")
     page = lead.get(f"/cap/cycles/{cycle_id}/confirm").text
@@ -209,16 +237,11 @@ def test_capability_tiers_are_proctored_with_the_same_strike_rules(site, monkeyp
     assert again.status_code == 400 and "opens on" in again.text
 
 
-def test_tier1_clock_interview_timeout_and_exit(site):
-    """Tier 1 keeps its start time (a reload doesn't restart the clock) and records time used; a Tier 2
-    competency whose time ran out closes as it stands; Exit closes the interview stage."""
+def test_tier1_clock_simulation_timeout_and_exit(site):
+    """Tier 1 keeps its start time (a reload doesn't restart the clock) and records time used; a simulation
+    scenario whose time ran out closes as it stands; Exit closes the simulation."""
     from services import capability_store as store
-    from services import capability as svc
-    mgr = site.login("mgr.two")
-    token = _token(mgr, "/cap/cycles")
-    assert mgr.post("/cap/bands", data={"person": "E-OTHER", "band_id": "B3", "csrf_token": token}).status_code == 303
-    started = mgr.post("/cap/cycles", data={"person_id": "E-OTHER", "target_band": "", "assessor_id": "L-ONE", "csrf_token": token})
-    cycle_id = started.headers["location"].rsplit("/", 1)[-1]
+    _, _, cycle_id = _start(site, "mgr.two", "E-OTHER")
     emp = site.login("emp.other")
     first = emp.get(f"/cap/cycles/{cycle_id}/tier1").text
     import json as _json
@@ -229,14 +252,17 @@ def test_tier1_clock_interview_timeout_and_exit(site):
     assert emp.post(f"/cap/cycles/{cycle_id}/tier1", data={"csrf_token": _token(emp, "/cap/my"), "exit": "1"}).status_code == 303
     result = _json.loads(store.get_cycle(cycle_id)["tier1_json"])["result"]
     assert result["time"]["budget_seconds"] > 0 and result["time"]["late_seconds"] == 0
-    comps = list(store.interviews(cycle_id))
-    assert len(comps) >= 2 and svc.interview_seconds(3) == 540
-    page = emp.get(f"/cap/cycles/{cycle_id}/interview/{comps[0]}")
-    assert 'id="iv-timer"' in page.text and "interview.js" in page.text and "/exit" in page.text
-    timed = emp.post(f"/cap/cycles/{cycle_id}/interview/{comps[0]}",
-                     data={"csrf_token": _token(emp, "/cap/my"), "answer": "", "timed_out": "1"})
-    assert timed.status_code == 303 and store.get_interview(cycle_id, comps[0])["status"] == "failed"
-    emp.get(f"/cap/cycles/{cycle_id}/interview/{comps[1]}")
+    page = emp.get(f"/cap/cycles/{cycle_id}/simulation").text
+    assert 'id="iv-timer"' in page and "interview.js" in page and f"/cap/cycles/{cycle_id}/exit" in page
+    qid = re.search(r'name="question_id" value="([^"]+)"', page).group(1)
+    timed = emp.post(f"/cap/cycles/{cycle_id}/simulation/respond",
+                     data={"csrf_token": _token(emp, "/cap/my"), "question_id": qid, "response": "", "timed_out": "1"})
+    assert timed.status_code == 303
+    state = _json.loads(store.get_cycle(cycle_id)["tier1_json"])["tier2"]["state"]
+    assert state["completed"][qid] == "time_up"
+    empty = emp.post(f"/cap/cycles/{cycle_id}/simulation/respond",
+                     data={"csrf_token": _token(emp, "/cap/my"), "question_id": qid, "response": ""})
+    assert empty.status_code in (400, 409)  # that scenario is closed; an empty answer is never sent
     out = emp.post(f"/cap/cycles/{cycle_id}/exit", data={"csrf_token": _token(emp, "/cap/my")})
     assert out.status_code == 303 and store.get_cycle(cycle_id)["status"] == "confirming"
     from services import integrity

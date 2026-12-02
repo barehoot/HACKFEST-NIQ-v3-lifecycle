@@ -224,7 +224,7 @@
   }
   // The skill assessment's pages and the capability assessment's Tier 1 test and Tier 2 interview.
   const proctoredForm = (form) => form instanceof HTMLFormElement
-    && /^\/(employee\/(assessment|evidence)\/|cap\/cycles\/[^/]+\/(tier1|interview)(\/|$))/
+    && /^\/(employee\/(assessment|evidence)\/|cap\/cycles\/[^/]+\/(tier1|interview|simulation)(\/|$))/
       .test(new URL(form.action, window.location.href).pathname);
   // form.submit() fires no submit event: route those through the same path, so a script that
   // submits directly (or an old cached copy of one) can't read as leaving the page.

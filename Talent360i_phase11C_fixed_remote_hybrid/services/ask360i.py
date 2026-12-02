@@ -90,7 +90,7 @@ def nav(role):
 
 
 # Proctored assessment pages: no assistant at all (not rendered, and the API refuses).
-_ASSESSMENT = re.compile(r"^/(?:employee/(?:assessment|evidence)/|cap/cycles/[^/]+/(?:tier1|interview)(?:/|$))")
+_ASSESSMENT = re.compile(r"^/(?:employee/(?:assessment|evidence)/|cap/cycles/[^/]+/(?:tier1|interview|simulation)(?:/|$))")
 
 
 def in_assessment(path):

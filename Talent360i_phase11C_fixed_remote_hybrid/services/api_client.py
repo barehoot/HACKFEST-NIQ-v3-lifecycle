@@ -1333,7 +1333,11 @@ def backend_score(items, answers):
     return backend_api.score(items, answers)
 
 
-def backend_case_studies(role_id, score, max_questions: int = 3):
+def backend_case_studies(role_id, score, max_questions: int = 3, capabilities=None, communication: bool = False,
+                         timeout=None):
+    if capabilities or communication:
+        return backend_api.case_studies(role_id, score, max_questions=max_questions, capabilities=capabilities,
+                                        communication=communication, timeout=timeout)
     return backend_api.case_studies(role_id, score, max_questions=max_questions)
 
 

@@ -61,19 +61,19 @@ def test_work_score_is_band_relative(cap, average, score):
     assert cap.svc.work_score(average) == score
 
 
-@pytest.mark.parametrize("band, com_range, cod_range", [("B2", (1, 2), (1, 2)), ("P5", (3, 4), (3, 4)),
-                                                        ("P7", (5, 7), (5, 7)), ("M5", (3, 4), (3, 4))])
-def test_work_tasks_match_the_matrix_level(cap, band, com_range, cod_range):
+@pytest.mark.parametrize("band, cod_range", [("B2", (1, 2)), ("P5", (3, 4)), ("P7", (5, 7)), ("M5", (3, 4))])
+def test_work_tasks_match_the_matrix_level(cap, band, cod_range):
+    """The coding / SQL task, only for job profiles that call for it, at the matrix level. Written
+    communication is a scenario in the Tier 2 simulation, not a separate task."""
     fw = cap.store.require_framework()
-    tasks = {t["kind"]: t for t in cap.svc.pick_work_tasks(f"CYC-{band}", fw["framework_id"], band)}
-    assert set(tasks) == {"communication", "coding"}
-    assert (tasks["communication"]["comp_id"], tasks["communication"]["skill_code"]) == ("C10", "H1")
+    assert cap.svc.pick_work_tasks(f"CYC-{band}", fw["framework_id"], band) == []
+    tasks = {t["kind"]: t for t in cap.svc.pick_work_tasks(f"CYC-{band}", fw["framework_id"], band, coding=True)}
+    assert set(tasks) == {"coding"}
     assert (tasks["coding"]["comp_id"], tasks["coding"]["skill_code"]) == ("C2", "H2")
-    assert (tasks["communication"]["min_level"], tasks["communication"]["max_level"]) == com_range
     assert (tasks["coding"]["min_level"], tasks["coding"]["max_level"]) == cod_range
     assert tasks["coding"]["anchor"] and tasks["coding"]["expected_level"] >= cod_range[0]
     # Deterministic per cycle.
-    again = {t["kind"]: t["task_id"] for t in cap.svc.pick_work_tasks(f"CYC-{band}", fw["framework_id"], band)}
+    again = {t["kind"]: t["task_id"] for t in cap.svc.pick_work_tasks(f"CYC-{band}", fw["framework_id"], band, coding=True)}
     assert again == {k: v["task_id"] for k, v in tasks.items()}
 
 

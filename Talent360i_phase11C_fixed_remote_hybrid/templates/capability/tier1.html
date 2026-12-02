@@ -7,7 +7,7 @@
    pack, 3 the work tasks. When a part's time runs out the page moves on; a part can't be reopened. #}
 {% if proctoring %}{{ proctor(c.cap_cycle_id, 'tier1', proctoring, '/cap/integrity/' ~ c.cap_cycle_id, home='/cap/cycles/' ~ c.cap_cycle_id) }}{% endif %}
 <div id="proctor-content">
-{% set questions = paper.skill_questions + paper.questions %}
+{% set questions = paper["items"] %}
 {% set phases = [('questions', 'Questions', questions|length ~ ' questions', paper.timing.questions)]
    + ([('pack', 'Data pack', paper.pack_rows|length ~ ' rows', paper.timing.pack)] if paper.pack_rows else [])
    + ([('tasks', 'Work tasks', paper.tasks|length ~ ' tasks', paper.timing.tasks)] if paper.tasks else []) %}
@@ -15,7 +15,7 @@
 
 <div class="assessment-header"><div><p class="eyebrow">{{ c.cap_cycle_id }} · TIER 1 OF 4 · ONLINE TEST · TARGET GRADE {{ c.target_band }}</p>
   <h1>Skills &amp; capability assessment</h1>
-  <p>{% if paper.role %}{{ paper.role.role_name }} <span>•</span> {% endif %}{{ questions|length }} questions{% if paper.pack_rows %} <span>•</span> data pack{% endif %}{% if paper.tasks %} <span>•</span> {{ paper.tasks|length }} work tasks{% endif %} <span>•</span> {{ mins(paper.timing.questions + paper.timing.pack + paper.timing.tasks) }} in total</p></div>
+  <p>{% if paper.role %}{{ paper.role.role_name }} <span>•</span> {% endif %}{{ questions|length }} questions{% if paper.pack_rows %} <span>•</span> data pack{% endif %}{% if paper.tasks %} <span>•</span> {{ paper.tasks|length }} {{ 'task' if paper.tasks|length == 1 else 'tasks' }}{% endif %} <span>•</span> {{ mins(paper.timing.questions + paper.timing.pack + paper.timing.tasks) }} in total. Next: Tier 2, the workplace simulation.</p></div>
   <div class="timer" id="t1-timer-box"><small id="t1-timer-label">TIME LEFT · QUESTIONS</small><b id="t1-timer">--:--</b></div></div>
 
 <ol class="phase-steps" id="t1-phases">
@@ -35,24 +35,17 @@
     <div class="assessment-layout">
       <aside class="question-nav"><p>QUESTION PROGRESS</p>
         <div class="question-count"><b id="answered-count">0</b> / {{ questions|length }} answered</div>
-        {% if paper.skill_questions %}<p class="nav-group">Job skills</p>
-        <div class="number-grid">{% for q in paper.skill_questions %}<button type="button" class="question-number" data-question="{{ loop.index0 }}">{{ loop.index }}</button>{% endfor %}</div>{% endif %}
-        {% set offset = paper.skill_questions|length %}
-        <p class="nav-group">Capability framework</p>
-        <div class="number-grid">{% for q in paper.questions %}<button type="button" class="question-number {{ 'gate' if q.comp_id == 'C3' else '' }}" data-question="{{ offset + loop.index0 }}" title="{{ q.comp_id }}">{{ offset + loop.index }}</button>{% endfor %}</div>
-        <div class="nav-key"><span><i class="key current"></i> Current</span><span><i class="key complete"></i> Answered</span><span><i class="key gate"></i> C3 gate</span></div>
+        <div class="number-grid">{% for q in questions %}<button type="button" class="question-number" data-question="{{ loop.index0 }}">{{ loop.index }}</button>{% endfor %}</div>
+        <div class="nav-key"><span><i class="key current"></i> Current</span><span><i class="key complete"></i> Answered</span></div>
       </aside>
       <article class="card question-card">
-        {% for q in questions %}{% set skill_item = loop.index0 < paper.skill_questions|length %}
+        {% for q in questions %}
         <div class="question-panel" data-index="{{ loop.index0 }}">
-          <div class="question-meta"><span>QUESTION {{ loop.index }} OF {{ questions|length }}</span>
-            {% if skill_item %}<span>{{ q.skill }}</span><span class="level">L{{ q.level }}</span><span class="badge blue">JOB SKILL · {{ q.comp_id or 'C4' }}</span>
-            {% else %}<span>{{ q.comp_id }}{{ ' · Responsible-AI gate' if q.comp_id == 'C3' else '' }}</span><span class="badge {{ 'danger' if q.comp_id == 'C3' else ('warning' if q.item_type == 'sjt' else 'blue') }}">{{ {'mcq': 'KNOWLEDGE', 'sjt': 'SITUATIONAL JUDGEMENT', 'policy': 'POLICY'}[q.item_type] }}</span>{% endif %}
-            <span class="q-time">~{{ mins(q.seconds) }}</span></div>
+          <div class="question-meta"><span>QUESTION {{ loop.index }} OF {{ questions|length }}</span><span class="q-time">~{{ mins(q.seconds) }}</span></div>
           <h2>{{ q.stem }}</h2>
-          {% if not skill_item and q.item_type == 'sjt' %}<p class="hint">Pick the response you would actually choose.</p>{% endif %}
+          {% if q.sjt %}<p class="hint">Pick the response you would actually choose.</p>{% endif %}
           <div class="options">{% for opt in q.options %}{% set key = 'ABCD'[loop.index0] %}
-            <label class="option"><input type="radio" name="{{ 's_' if skill_item else 'q_' }}{{ q.question_id }}" value="{{ key }}"><span class="option-letter">{{ key }}</span><span>{{ opt }}</span></label>{% endfor %}</div>
+            <label class="option"><input type="radio" name="{{ q.name }}" value="{{ key }}"><span class="option-letter">{{ key }}</span><span>{{ opt }}</span></label>{% endfor %}</div>
         </div>
         {% endfor %}
         <div class="assessment-actions"><button type="button" class="button secondary" id="previous-question">← Previous</button>
@@ -67,7 +60,7 @@
   {% if paper.pack_rows %}
   <section class="t1-phase" data-phase="pack" data-seconds="{{ paper.timing.pack }}" data-label="Data pack" hidden>
     <article class="card question-card">
-      <div class="question-meta"><span>PART 2 · SEEDED-ERROR DATA PACK</span><span class="badge blue">C1 · DATA &amp; AI OUTPUT VALIDATION</span></div>
+      <div class="question-meta"><span>PART 2 · DATA PACK</span></div>
       <p>This seeded-error data pack is a retailer extract for week <b>2026-W47</b>, sold in single units (EA). Some rows contain planted errors. For each row you think is wrong, choose what is wrong with it; leave correct rows as OK. Wrong flags count against you once you pass three.</p>
       <div class="table-wrap"><table class="seeded-pack"><thead><tr><th>#</th>{% for col in paper.pack_columns %}<th>{{ col }}</th>{% endfor %}<th>Flag</th></tr></thead><tbody>
       {% for r in paper.pack_rows %}<tr><td>{{ r.row }}</td>{% for col in paper.pack_columns %}<td>{{ r[col] }}</td>{% endfor %}
@@ -90,8 +83,7 @@
       <article class="card question-card">
         {% for t in paper.tasks %}
         <div class="task-panel" data-task-index="{{ loop.index0 }}" {{ 'hidden' if not loop.first }}>
-          <div class="question-meta"><span>TASK {{ loop.index }} OF {{ paper.tasks|length }}</span><span class="badge blue">{{ t.comp_id }} {{ t.skill_code }}</span>
-            <span class="badge">{{ 'COMMUNICATION' if t.kind == 'communication' else 'CODING' }}</span><span class="level">L{{ t.expected_level }}</span><span class="q-time">~{{ mins(t.seconds) }}</span></div>
+          <div class="question-meta"><span>TASK {{ loop.index }} OF {{ paper.tasks|length }}</span><span class="q-time">~{{ mins(t.seconds) }}</span></div>
           <h2>{{ t.title }}</h2>
           <p class="work-prompt">{{ t.prompt }}</p>
           {% if t.anchor %}<p class="hint">What L{{ t.expected_level }} looks like: {{ t.anchor }}</p>{% endif %}

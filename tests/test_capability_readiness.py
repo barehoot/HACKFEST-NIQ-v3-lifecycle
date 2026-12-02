@@ -265,6 +265,33 @@ def test_interview_draft_quote_must_be_verbatim(cap, monkeypatch):  # CAP-17
     assert result["generated_by"] == "agent" and result["skills"][0]["quote"] == "traced it to a mapping error"
 
 
+def test_simulation_scenarios_carry_the_pillar_capabilities(cap, monkeypatch):
+    """Tier 2: job-skill scenarios, each also carrying some of the grade's competencies as hidden probe
+    targets; the last one asks for a written message."""
+    a4 = _a4()
+    prompts = []
+
+    def fake(system, user, **k):
+        prompts.append(user)
+        return {"scenario_title": "Close pressure", "scenario": "A statement mismatch two days before close.",
+                "opening_question": "Walk me through it.", "evidence_targets": ["reconciles first", "documents the variance"]}
+    monkeypatch.setattr(a4, "call_llm_json", fake)
+    skill = {"skill": "Reconciliations", "target_proficiency_level": 3, "target_level_name": "Proficient", "is_critical": True,
+             "behavior_indicator": "reconciles", "assessment_design_interpretation": "scenario", "detail_status": "complete"}
+    blueprint = {"role_id": "AP_sa", "role_name": "AP", "role_grade": "B3", "skills": [skill, {**skill, "skill": "Payments"},
+                                                                                           {**skill, "skill": "Vendor master"}]}
+    caps = [{"comp_id": f"C{n}", "name": f"Comp {n}", "expected_level": 3, "anchor": f"anchor {n}"} for n in (5, 6, 7, 10)]
+    out = a4.generate_case_studies_for_assessment({"by_skill": []}, blueprint, max_questions=3, capabilities=caps, communication=True)
+    cases = out["case_studies"]
+    assert len(cases) == 3 and sorted(c["comp_id"] for cs in cases for c in cs["capabilities"]) == ["C10", "C5", "C6", "C7"]
+    assert any(t.startswith("C5 Comp 5: anchor 5") for t in cases[0]["evidence_targets"])
+    assert [cs["communication"] for cs in cases] == [False, False, True]
+    assert any("WRITE the message" in p for p in prompts) and all("never name them" in p for p in prompts)
+    # Without capabilities the skill assessment's simulation is unchanged.
+    plain = a4.generate_case_studies_for_assessment({"by_skill": []}, blueprint, max_questions=1)["case_studies"][0]
+    assert plain["capabilities"] == [] and plain["evidence_targets"] == ["reconciles first", "documents the variance"]
+
+
 def test_interview_scenarios_use_the_persons_job_skills(cap, monkeypatch):
     """Tier 2 grounds the question in the person's own job skills placed in that competency."""
     a4 = _a4()
