@@ -61,7 +61,7 @@ _COMMON = {"/notifications": "Notifications", "/cap/framework": "Capability Fram
 NAV = {
     "employee": {"/employee/dashboard": "Dashboard", "/employee/skills": "My Skills & Capabilities",
                  "/employee/assessments": "Skill Assessments", "/employee/calendar": "My Calendar",
-                 "/employee/learning": "My Training Plan", "/cap/training": "Training Catalogue",
+                 "/employee/learning": "My Training Plan",
                  "/employee/career": "Career & Mobility", "/employee/performance": "My Performance"},
     "sme": {"/sme/dashboard": "Dashboard", "/sme/generate": "AI Generation", "/sme/bank": "Question Bank",
             "/sme/questions": "Review Queue", "/cap/items": "Capability Items", "/sme/assign": "Assign Assessments"},
@@ -70,7 +70,7 @@ NAV = {
     "manager": {"/manager/dashboard": "Dashboard", "/people": "People & Performance", "/manager/team-skills": "Team Skills",
                 "/manager/skill-gaps": "Skill Gaps", "/cap/heatmap": "Capability Heatmap", "/cap/cycles": "Capability Assessments",
                 "/manager/validations": "Validation Queue", "/manager/training": "Assign Training",
-                "/manager/learning": "Learning & TNI", "/cap/training": "Training Catalogue", "/manager/promotions": "Promotion Readiness"},
+                "/manager/learning": "Learning & TNI", "/manager/promotions": "Promotion Readiness"},
     "leader": {"/leader/dashboard": "Overview", "/leader/performance": "Performance", "/cap/metrics": "Capability Metrics",
                "/cap/heatmap": "Capability Heatmap", "/cap/cycles": "Capability Assessments", "/leader/reports": "Organisation Report",
                "/leader/critical-skills": "Critical Coverage", "/org/job-profiles": "Job Profiles & Skills",
@@ -280,6 +280,47 @@ def admin_facts():
     ]
 
 
+PEOPLE_DETAIL = 14   # per-person facts (attention order: Off track, At risk, ...)
+ROSTER_NAMES = 40    # names listed per band
+
+
+def people_facts(filters, viewer_role):
+    """Who is in each performance band, and for the people needing attention their weakest factors
+    (the biggest opportunities), signals and largest skill gap. Only people the viewer can already see
+    on the People pages: a manager's direct reports, a leader's departments, HR and admin org-wide."""
+    rows, total = lifecycle_store.query_status(filters, page=1, page_size=500, sort="attention")
+    cards = [performance.card(row, viewer_role) for row in rows]
+    facts, by_band = [], defaultdict(list)
+    for item in cards:
+        by_band[item["band"]].append(item["name"])
+    for band, names in by_band.items():
+        key = re.sub(r"[^a-z0-9]+", "_", band.lower()).strip("_")[:30]
+        shown = ", ".join(names[:ROSTER_NAMES]) + (f" and {len(names) - ROSTER_NAMES} more" if len(names) > ROSTER_NAMES else "")
+        facts.append(fact(f"band_{key}", f"{band}: {len(names)} people", f"People in the {band} band: {shown}.", "/people"))
+    for index, item in enumerate(cards[:PEOPLE_DETAIL]):
+        weakest = sorted((f for f in item["factors"] if f.get("score") is not None), key=lambda f: f["score"])[:2]
+        parts = [f"{item['role_name']}, {item['department']}. Band {item['band']}"
+                 + (f", status score {item['score']}/100." if item.get("score") is not None else ".")]
+        if weakest:
+            parts.append("Biggest opportunities: " + "; ".join(
+                f"{performance.FACTOR_LABELS.get(f.get('key'), f.get('key'))} {f['score']}/100 ({f.get('detail', '')})"
+                for f in weakest) + ".")
+        if item["signals"]:
+            parts.append("Signals: " + ", ".join(s["label"] for s in item["signals"][:4]) + ".")
+        try:
+            plan = tni.employee_tni(item["user_id"])
+        except Exception:  # noqa: BLE001 -- a person without a role mapping still gets the rest
+            plan = None
+        gap = (plan or {}).get("path", [None])[0] if plan and plan.get("path") else None
+        if gap:
+            course = gap.get("course")
+            parts.append(f"Largest skill gap: {gap['skill']} L{gap['current']} to L{gap['target']}"
+                         + (f" (course {course['course_title']})." if course else "."))
+        facts.append(fact(f"person_{index}", f"{item['name']} · {item['band']}", " ".join(parts)[:900],
+                          f"/people/{item['user_id']}"))
+    return facts
+
+
 def capability_facts(user_id):
     """The user's own grade and newest capability assessment (any role can be assessed)."""
     band = capability_store.get_band(user_id)
@@ -320,6 +361,13 @@ def get_facts(user, leader_departments=None):
         facts = leader_facts(leader_departments)
     else:
         facts = {"sme": sme_facts, "scheduler": scheduler_facts, "admin": admin_facts, "hr": hr_facts}[role]()
+    scope = {"manager": {"manager_id": user["id"]}, "hr": {}, "admin": {},
+             "leader": {"dept_ids": leader_departments} if leader_departments is not None else {}}.get(role)
+    if scope is not None:
+        try:
+            facts += people_facts(scope, role)
+        except Exception:  # noqa: BLE001 -- the roster is extra context; the assistant still answers without it
+            pass
     try:
         facts += capability_facts(user["id"])
     except Exception:  # noqa: BLE001 -- a missing framework must not take the assistant down
@@ -346,7 +394,7 @@ def answer(*, role, page, question, history, facts, actions, pages, people):
     was sent. Raises BackendAPIError when the model is unavailable."""
     result = backend_api.request("POST", "/api/ask360i/answer", timeout=ANSWER_TIMEOUT, body={
         "role": role, "page": page[:120], "question": question, "history": history[-6:],
-        "facts": [{"id": f["id"], "title": f["title"][:160], "detail": f["detail"][:700], "href": f["href"]} for f in facts][:16],
+        "facts": [{"id": f["id"], "title": f["title"][:160], "detail": f["detail"][:900], "href": f["href"]} for f in facts][:40],
         "actions": [{"id": a.id, "title": a.title, "needs_person": a.needs_person} for a in actions],
         "pages": [{"href": href, "label": label} for href, label in pages.items()][:40],
         "people": people[:60],
@@ -357,7 +405,7 @@ def answer(*, role, page, question, history, facts, actions, pages, people):
     ids = result.get("fact_ids") if isinstance(result.get("fact_ids"), list) else []
     action = next((a for a in actions if a.id == result.get("action")), None)
     return {"answer": result["answer"].strip()[:1500],
-            "facts": [by_id[i] for i in dict.fromkeys(i for i in ids if isinstance(i, str)) if i in by_id][:4],
+            "facts": [by_id[i] for i in dict.fromkeys(i for i in ids if isinstance(i, str)) if i in by_id][:6],
             "action": action, "person": result.get("person") if action and result.get("person") in people else None,
             "open": result.get("open") if result.get("open") in pages else None}
 

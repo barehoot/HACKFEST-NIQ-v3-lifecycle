@@ -72,6 +72,25 @@ def test_ai_answer_for_every_role(ask, role):
     assert "isn't reachable" in r.json()["message"]
 
 
+def test_people_in_scope_reach_the_model(ask):
+    """A manager asking about off-track people: the model gets names, bands and weakest factors, but only
+    for their own direct reports; an employee's request carries no roster at all."""
+    ask.performance.refresh(["E-A", "E-B", "E-C"])
+    client, headers, ctx = session(ask, "manager")
+    client.post("/ask360i/chat", headers=headers, json={"page": "/manager/dashboard", "scope": ctx["scope"],
+                                                        "question": "List the off-track names and their biggest opportunities"})
+    facts = ask.calls[-1][1]["facts"]
+    people = [f for f in facts if f["id"].startswith("person_")]
+    rosters = [f for f in facts if f["id"].startswith("band_")]
+    assert people and rosters
+    assert all(f["href"].startswith("/people/E-") for f in people)  # M-ONE's reports only
+    assert any("Biggest opportunities" in f["detail"] for f in people)
+    client, headers, ctx = session(ask, "employee")
+    client.post("/ask360i/chat", headers=headers, json={"page": "/employee/dashboard", "scope": ctx["scope"],
+                                                        "question": "Who is off track?"})
+    assert not [f for f in ask.calls[-1][1]["facts"] if f["id"].startswith(("person_", "band_"))]
+
+
 def test_model_can_open_an_allowed_page(ask):
     client, headers, ctx = session(ask, "employee")
     body = client.post("/ask360i/chat", headers=headers, json={"page": "/employee/dashboard", "question": "take me there",

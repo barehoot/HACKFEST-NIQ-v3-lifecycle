@@ -48,7 +48,9 @@
     <div class="finance-sidebar-bottom">
       <div class="finance-user">
         <span class="finance-avatar">{{ current_user.initials }}</span>
-        <div><strong>{{ current_user.name }}</strong><small>{{ current_user.job_title }}</small></div>
+        <div><strong>{{ current_user.name }}</strong><small>{{ current_user.job_title }}</small>
+          {# Internal reference for the people who own the catalogue; not a menu item. #}
+          {% if current_user.role in ('leader', 'hr', 'admin') %}<a class="profile-link" href="/cap/training">Training catalogue · internal</a>{% endif %}</div>
         <form method="post" action="/logout" class="logout-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit" title="Log out" aria-label="Log out" class="logout-button">{{ icon('logout') }}</button></form>
       </div>
     </div>

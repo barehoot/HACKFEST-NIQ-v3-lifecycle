@@ -121,10 +121,11 @@ def test_full_capability_cycle_through_the_pages(site):
 
 
 @pytest.mark.parametrize("username, paths", [
-    ("mgr.one", ["/cap/heatmap", "/cap/framework", "/cap/my", "/cap/cycles", "/cap/training"]),
-    ("emp.c", ["/cap/training", "/cap/training/CAP-C10-P", "/cap/training?comp=C2&tier=A"]),
-    ("leader.one", ["/cap/heatmap", "/cap/metrics", "/cap/framework", "/org/jd", "/org/jd/new"]),
-    ("hr.one", ["/cap/heatmap?band=B3", "/cap/metrics", "/org/jd", "/org/skills"]),
+    ("mgr.one", ["/cap/heatmap", "/cap/framework", "/cap/my", "/cap/cycles"]),
+    ("emp.c", ["/employee/skills", "/cap/my", "/cap/framework"]),
+    ("leader.one", ["/cap/heatmap", "/cap/metrics", "/cap/framework", "/org/jd", "/org/jd/new", "/cap/training"]),
+    ("hr.one", ["/cap/heatmap?band=B3", "/cap/metrics", "/org/jd", "/org/skills", "/cap/training/CAP-C10-P",
+                "/cap/training?comp=C2&tier=A"]),
     ("sme.one", ["/cap/items", "/cap/framework", "/cap/my"]),
     ("admin.one", ["/admin/users", "/cap/items", "/cap/metrics", "/org/job-profiles/AP_sa"]),
 ])
@@ -133,6 +134,19 @@ def test_pages_render(site, username, paths):
     for path in paths:
         page = client.get(path)
         assert page.status_code == 200, (username, path, page.text[:400])
+
+
+def test_training_catalogue_is_internal(site):
+    """Only leaders, HR and admins see the catalogue, from their profile link, never as a menu item."""
+    for username in ("emp.c", "mgr.one"):
+        client = site.login(username)
+        home = client.get("/cap/framework").text
+        assert 'href="/cap/training"' not in home, username
+        for path in ("/cap/training", "/cap/training/CAP-C10-P"):
+            assert client.get(path).status_code == 403, (username, path)
+    for username in ("leader.one", "hr.one", "admin.one"):
+        page = site.login(username).get("/cap/framework").text
+        assert page.count('href="/cap/training"') == 1 and "Training catalogue · internal" in page, username
 
 
 def test_jd_upload_and_review_pages(site):

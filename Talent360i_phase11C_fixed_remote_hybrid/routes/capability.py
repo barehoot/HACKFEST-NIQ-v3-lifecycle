@@ -327,8 +327,13 @@ def cap_framework(request: Request, user: dict = Depends(auth.require_user)):
 # Capability training catalogue (generated from the framework)
 # ---------------------------------------------------------------------------
 
+# Internal: leaders, HR and admins review the catalogue; employees and managers get the courses through
+# their training plan and the assignments, not by browsing it.
+CATALOGUE_ROLES = ("leader", "hr", "admin")
+
+
 @router.get("/cap/training")
-def cap_training(request: Request, comp: str = "", tier: str = "", user: dict = Depends(auth.require_user)):
+def cap_training(request: Request, comp: str = "", tier: str = "", user: dict = Depends(auth.require_role(*CATALOGUE_ROLES))):
     comp = comp if comp in {f"C{n}" for n in range(1, 13)} else ""
     tier = tier if tier in ("F", "P", "A") else ""
     try:
@@ -344,7 +349,7 @@ def cap_training(request: Request, comp: str = "", tier: str = "", user: dict = 
 
 
 @router.get("/cap/training/{course_id}")
-def cap_training_course(request: Request, course_id: str, user: dict = Depends(auth.require_user)):
+def cap_training_course(request: Request, course_id: str, user: dict = Depends(auth.require_role(*CATALOGUE_ROLES))):
     course = capability_training.get_course(security.clean_form_text(course_id, 20))
     if not course:
         raise HTTPException(404, "Course not found")
@@ -353,7 +358,7 @@ def cap_training_course(request: Request, course_id: str, user: dict = Depends(a
 
 @router.post("/cap/training/regenerate")
 def cap_training_regenerate(request: Request, csrf_token: Annotated[str, Form()] = "",
-                            user: dict = Depends(auth.require_role("admin", "hr", "leader"))):
+                            user: dict = Depends(auth.require_role(*CATALOGUE_ROLES))):
     security.validate_csrf(request, csrf_token)
     capability_training.generate()
     governance.record_audit(user["id"], user["role"], "cap_training_generated", "/cap/training")

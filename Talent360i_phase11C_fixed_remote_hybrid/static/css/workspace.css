@@ -168,6 +168,8 @@ body.talent-app.finance-theme {
 .finance-nav a.active .sidebar-link-label { background: none; }
 .finance-sidebar-bottom { flex: none; padding-top: 7px; }
 .finance-user .logout-button { display: grid; place-items: center; padding: 5px; color: #d3e2f5; }
+.finance-user .profile-link { display: block; margin-top: 3px; color: #9fc6f2; font-size: 11px; text-decoration: underline; text-underline-offset: 2px; }
+.finance-user .profile-link:hover { color: #fff; }
 .sidebar-tooltip {
   position: fixed;
   top: 0;
