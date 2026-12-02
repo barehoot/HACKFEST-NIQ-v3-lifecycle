@@ -1,7 +1,7 @@
-{% extends 'base.html' %}{% block title %}Capability Cycles{% endblock %}{% block breadcrumb %}Capability / Cycles{% endblock %}
+{% extends 'base.html' %}{% block title %}Assessments{% endblock %}{% block breadcrumb %}Assessments{% endblock %}
 {% block content %}
-<div class="page-heading"><div><p class="eyebrow">GDO CAPABILITY FRAMEWORK</p><h1>Capability cycles</h1>
-  <p>Set each person's band, then start a cycle: a <b>baseline</b> at their band, a <b>promotion</b> to the next band on their track, or a <b>lateral</b> move across tracks. The assessor confirms Tier 2 scores and can never be the person assessed.</p></div>
+<div class="page-heading"><div><p class="eyebrow">SKILLS &amp; CAPABILITY ASSESSMENT</p><h1>Assessments</h1>
+  <p>Set each person's band, then start a cycle: a <b>baseline</b> at their band, a <b>promotion</b> to the next band on their track, or a <b>lateral</b> move across tracks. The person's line manager reviews the completed assessment and decides; nobody reviews their own.</p></div>
   <a class="btn-ghost" href="/cap/heatmap">Team heatmap →</a></div>
 {% if notice %}<div class="flash ok" role="status">{{ notice }}</div>{% endif %}
 {% if error %}<div class="flash err" role="alert">{{ error }}</div>{% endif %}
@@ -16,13 +16,13 @@
       <button class="button secondary" type="submit">Save band</button>
     </form>
   </article>
-  <article class="lc-card"><div class="lc-card-head"><div><h2>Start a cycle</h2><p>Tier 1 (test + C3 gate + seeded-error pack) → Tier 2 (AI interview) → assessor confirms → decision.</p></div></div>
+  <article class="lc-card"><div class="lc-card-head"><div><h2>Start an assessment</h2><p>Tier 1 online test → Tier 2 workplace simulation → the line manager reviews and decides (approve with level-up training, reject with gap training, or send back).</p></div></div>
     <form method="post" action="/cap/cycles" class="form-stack">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <label>Person<select name="person_id">{% for p in people if p.user_id in person_bands %}<option value="{{ p.user_id }}">{{ p.full_name }} · {{ person_bands[p.user_id] }}</option>{% endfor %}</select></label>
       <label>Target band (blank = baseline at their band)<select name="target_band"><option value="">Baseline (same band)</option>{% for b in bands %}<option value="{{ b.band_id }}">{{ b.band_id }} · {{ b.title }}</option>{% endfor %}</select></label>
-      <label>Assessor<select name="assessor_id" required><option value="">Choose…</option>{% for a in assessors %}<option value="{{ a.user_id }}">{{ a.full_name }} ({{ role_labels.get(a.role, a.role) }})</option>{% endfor %}</select></label>
-      <button class="button primary" type="submit">Start cycle</button>
+      <label>Reviewer (only used when the person has no line manager)<select name="assessor_id"><option value="">Their line manager</option>{% for a in assessors %}<option value="{{ a.user_id }}">{{ a.full_name }} ({{ role_labels.get(a.role, a.role) }})</option>{% endfor %}</select></label>
+      <button class="button primary" type="submit">Start assessment</button>
     </form>
   </article>
 </section>
@@ -31,7 +31,7 @@
 <section class="lc-section lc-card">
   <div class="lc-card-head"><div><h2>Cycles</h2></div></div>
   {% if cycles %}
-  <div class="table-wrap"><table><thead><tr><th>Person</th><th>Band</th><th>Purpose</th><th>Stage / verdict</th><th>Assessor</th><th>Started</th><th></th></tr></thead><tbody>
+  <div class="table-wrap"><table><thead><tr><th>Person</th><th>Band</th><th>Purpose</th><th>Stage / verdict</th><th>Reviewer</th><th>Started</th><th></th></tr></thead><tbody>
   {% for c in cycles %}<tr><td><b>{{ c.person_name }}</b><br><small>{{ c.cap_cycle_id }}</small></td><td>{{ c.current_band }} → <b>{{ c.target_band }}</b></td>
     <td>{{ c.purpose|title }}</td><td>{{ verdicts[c.cap_cycle_id] }}</td><td>{{ c.assessor_name or '—' }}</td><td><small>{{ c.created_at[:10] }}</small></td>
     <td><a class="button secondary" href="/cap/cycles/{{ c.cap_cycle_id }}">Open</a></td></tr>{% endfor %}

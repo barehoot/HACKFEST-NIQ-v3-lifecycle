@@ -760,6 +760,10 @@ table.compact td, table.compact th { padding: 6px 8px; }
 .question-meta .q-time { margin-left: auto; color: var(--lc-muted, #64748b); font-size: 11px; }
 .task-panel .work-prompt { white-space: pre-wrap; }
 .t1-phase .seeded-pack select { min-width: 150px; }
+/* Manager review of the skills & capability assessment. */
+.review-h { margin: 16px 0 8px; font-size: 14px; }
+.cap-review select { min-width: 54px; }
+.cap-review td small, .outcome-table td small { display: block; color: var(--lc-muted, #64748b); font-size: 10.5px; }
 /* The one assessment's four tiers. */
 .tier-steps { list-style: none; margin: 12px 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
 .tier-steps li { border: 1px solid var(--lc-line, #e2e8f0); border-top: 3px solid #cbd5e1; border-radius: 10px; padding: 9px 11px; background: #fff; }

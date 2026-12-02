@@ -233,10 +233,11 @@ class BackendAPI:
     def score(self, items, answers):
         return self.request("POST", self._endpoint("score", "/api/score"), body={"items": items, "answers": answers})
 
-    def case_studies(self, role_id, score, max_questions=3, capabilities=None, communication=False, timeout=None):
+    def case_studies(self, role_id, score, max_questions=3, capabilities=None, communication=False, inconsistency=False,
+                     timeout=None):
         body = {"role_id": role_id, "score": score, "max_questions": int(max_questions)}
-        if capabilities or communication:  # the capability assessment's Tier 2 simulation
-            body.update(capabilities=capabilities or [], communication=bool(communication))
+        if capabilities or communication or inconsistency:  # the capability assessment's Tier 2 simulation
+            body.update(capabilities=capabilities or [], communication=bool(communication), inconsistency=bool(inconsistency))
         return self.request("POST", self._endpoint("case_studies", "/api/case-studies"), body=body, timeout=timeout)
 
     def evidence(self, case_studies, answers, score, role_id, role_name, role_grade, transcripts=None, timeout=None):

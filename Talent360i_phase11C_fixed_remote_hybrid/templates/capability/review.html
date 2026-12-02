@@ -1,0 +1,149 @@
+{% extends 'base.html' %}{% set c = view.cycle %}{% set rec = view.recommendation %}
+{% import 'partials/integrity.html' as ig %}
+{% from 'partials/capability.html' import cap_chip %}
+{% block title %}Review · {{ c.person_name }}{% endblock %}{% block breadcrumb %}Manager / Validation Queue / {{ c.person_name }}{% endblock %}
+{% block content %}
+{% set level_names = ['Not assessed', 'Awareness', 'Working Knowledge', 'Proficient', 'Advanced', 'Expert / Strategic'] %}
+<div class="page-heading">
+  <div><a class="text-link" href="/manager/validations">← Back to queue</a>
+    <p class="eyebrow">MANAGER GATE · SKILLS &amp; CAPABILITY ASSESSMENT</p><h1>{{ c.person_name }}</h1>
+    <p>{% if view.role %}{{ view.role.role_name }} · {% endif %}{{ c.current_band }} → <b>{{ c.target_band }}</b> · {{ c.purpose|title }} · {{ c.cap_cycle_id }}</p></div>
+  {% if view.awaiting %}<span class="badge warning">Pending your review</span>
+  {% elif view.decided %}<span class="badge {{ 'success' if view.verdict.decision == 'approved' else 'danger' }}">Decided · {{ (view.verdict.decision or 'decided')|replace('_', ' ')|title }}</span>
+  {% else %}<span class="badge blue">In progress</span>{% endif %}
+</div>
+{% if notice %}<div class="flash ok" role="status">{{ notice }}</div>{% endif %}
+{% if view.stage %}<div class="flash" role="status"><b>Not submitted yet:</b> {{ view.stage }}. It joins your validation queue when {{ c.person_name }} submits the workplace simulation.</div>{% endif %}
+{% if view.decided %}<div class="flash" role="status"><b>Decided {{ (c.decided_at or '')[:10] }}:</b> {{ verdict }}{% if view.verdict.notes %} — “{{ view.verdict.notes }}”{% endif %}. This is a read-only record.</div>{% endif %}
+<div class="notice-card"><b>Decision boundary:</b> Agents never decide for the employee. Every level below is filled in from the assessment as a proposal; you adjust it, comment, and make the call.</div>
+{% if error %}<div class="flash err" role="alert" id="decision-error"><b>Not recorded:</b> {{ error }}</div>{% endif %}
+
+<div class="detail-layout">
+  <article class="card validation-card">
+    <div class="section-heading"><div><h2>Assessment summary</h2><p>How {{ c.person_name }} handled the questions, the workplace scenarios and the role's skills.</p></div></div>
+    {% set t1 = view.tier1 %}{% set ev = view.evidence_report %}
+    <div class="metric-grid compact">
+      <article class="metric-card"><p>Job skills shown</p><strong>{{ view.job_skills|selectattr('demonstrated')|list|length }}<small> / {{ view.job_skills|length }}</small></strong><small>at the tested level</small></article>
+      <article class="metric-card"><p>Simulation evidence</p><strong>{{ (ev.evidence_score_pct ~ '%') if ev and ev.evidence_score_pct is not none else '—' }}</strong><small>{{ view.scenarios|length }} scenario(s)</small></article>
+      <article class="metric-card"><p>C3 Responsible-AI gate</p><strong>{{ ('Passed' if view.gate.passed else 'Not passed') if view.gate else '—' }}</strong>{% if view.gate %}<small>policy {{ view.gate.policy_pct }}% · SJT {{ view.gate.sjt_pct }}%</small>{% endif %}</article>
+      <article class="metric-card"><p>Questions answered</p><strong>{{ t1.answered if t1 else '—' }}</strong>{% if t1 and t1.time %}<small>{{ (t1.time.used_seconds / 60)|round|int }} of {{ (t1.time.budget_seconds / 60)|round|int }} min used</small>{% endif %}</article>
+    </div>
+    {% if view.attempt %}<p class="lc-meta">Data pack: caught {{ view.attempt.caught }} of {{ view.attempt.caught + view.attempt.missed }} planted errors, {{ view.attempt.false_flags }} false flag(s).</p>{% endif %}
+
+    <div class="section-heading" style="margin-top:16px"><div><h2>Workplace simulation</h2><p>Each situation, how {{ c.person_name }} handled it, the AI assessor's follow-ups and its evidence finding.</p></div></div>
+    {% if view.sim_unavailable %}<p class="muted">{{ view.sim_unavailable }}</p>{% endif %}
+    {% for s in view.scenarios %}{% set e = s.evidence %}
+    <details class="lc-disclosure" style="margin-bottom:10px" {{ 'open' if loop.first }}>
+      <summary><span><b>Scenario {{ loop.index }} · {{ s.scenario_title }}</b> <small class="muted">· {{ s.skill }}{% if s.capabilities %} · {% for cap in s.capabilities %}{{ cap.comp_id }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}</small></span>
+        {% if e %}<span class="badge {{ 'success' if e.verdict == 'strong_evidence' else 'warning' if e.verdict == 'partial_evidence' else 'danger' }}">{{ e.verdict|replace('_', ' ')|title }}</span>{% else %}<span class="muted">{{ s.end or '' }}</span>{% endif %}</summary>
+      <div>
+        {% if s.scenario %}<p><i>{{ s.scenario }}</i></p>{% endif %}
+        <p><b>Task:</b> {{ s.question_text }}</p>
+        {% for t in s.turns %}<p class="{{ 'muted' if t.role == 'agent' else '' }}"><b>{{ 'AI assessor' if t.role == 'agent' else c.person_name }}:</b> {{ t.text }}</p>{% else %}<p class="muted">No response.</p>{% endfor %}
+        {% if e %}<div class="work-review">
+          {% if e.reasoning %}<span><span class="ai-tag">Agent 4</span> {{ e.reasoning }}</span>{% endif %}
+          {% if e.quotes %}<span><b>In their words:</b> {% for q in e.quotes %}“{{ q }}”{{ ' · ' if not loop.last }}{% endfor %}</span>{% endif %}
+          {% if e.missing_element %}<span><b>Missing:</b> {{ e.missing_element }}</span>{% endif %}
+          {% if e.integrity and e.integrity.risk in ('medium', 'high') %}<span class="tone-bad"><b>AI-use check:</b> {{ e.integrity.risk }} · {{ e.integrity.signals|join(' ') }}</span>{% endif %}
+        </div>{% endif %}
+      </div>
+    </details>
+    {% endfor %}
+
+    {% for w in view.work %}
+    <details class="lc-disclosure" style="margin-bottom:10px"><summary><span><b>Coding task · {{ w.title }}</b> <small class="muted">· {{ w.language }}</small></span>
+      {% if w.score %}<span class="sig tone-info">AI suggests {{ w.score }}/5</span>{% endif %}</summary>
+      <div>{% set r = w.review or {} %}{% if r.summary %}<p><span class="ai-tag">Agent 4</span> {{ r.summary }}</p>{% endif %}<pre class="code">{{ w.text or 'Not attempted.' }}</pre></div></details>
+    {% endfor %}
+  </article>
+
+  <aside class="detail-sidebar">
+    {{ ig.integrity_card(view.proctoring, view.integrity_events) }}
+    <div class="card sidebar-box"><p class="eyebrow">ASSESSMENT</p>
+      <ul class="notes-list">
+        <li><b>Started:</b> {{ c.created_at[:10] }} by {{ c.created_by }}</li>
+        <li><b>Grade:</b> {{ c.current_band }} → {{ c.target_band }} ({{ c.purpose }})</li>
+        <li><b>Tier 1:</b> {{ 'Submitted' if t1 else 'Not submitted' }}</li>
+        <li><b>Tier 2 simulation:</b> {{ 'Submitted' if view.scenarios else (view.sim_unavailable or 'Not started') }}</li>
+        <li><b>Status:</b> {{ c.status|replace('_', ' ')|title }}</li>
+      </ul></div>
+  </aside>
+</div>
+
+{% if view.awaiting %}
+<form action="/cap/cycles/{{ c.cap_cycle_id }}/review" method="post" class="card validation-card decision-card" id="decision" data-busy-label="Recording the decision and booking the training…">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <div class="section-heading" style="margin-top:0"><div><h2>Outcome &amp; decision</h2>
+    <p>Every level is filled in from the assessment. Change any of them if your own evidence says otherwise and add a comment; then decide.</p></div>
+    <span class="badge {{ 'success' if rec.band == 'strong' else 'danger' }}">{{ 'Strong result' if rec.band == 'strong' else 'Low result' }}</span></div>
+  <div class="recommend {{ rec.band }}">
+    <b>Recommended: {{ 'Approve, certify the levels and assign level-up training' if rec.decision == 'approved' else 'Send back to retake (assessment-integrity breach)' if rec.decision == 'sent_back' else 'Reject and assign gap training' }}</b>
+    <small>{{ rec.reasons|join(' · ') }}</small>
+  </div>
+
+  {% if view.job_skills %}
+  <h3 class="review-h">Job skills{% if view.role %} · {{ view.role.role_name }}{% endif %}</h3>
+  <div class="table-wrap"><table class="outcome-table">
+    <thead><tr><th>Certify</th><th>Skill</th><th>Capability</th><th>Level tested</th><th>Questions</th><th>Simulation</th><th>Result</th><th>Level to record</th><th>Comment</th></tr></thead>
+    <tbody>
+    {% for r in view.job_skills %}
+    <tr class="{{ 'ok' if r.demonstrated else 'short' }}">
+      <td><input type="checkbox" name="certify" value="{{ r.skill }}" {{ 'checked' if r.demonstrated }} aria-label="Certify {{ r.skill }}"></td>
+      <td><b>{{ r.skill }}</b>{% if r.is_critical %}<small>Critical skill</small>{% endif %}</td>
+      <td>{{ cap_chip(r.comp_id|cap_label if r.comp_id else '') }}</td>
+      <td>L{{ r.tested_level }}<small>{{ level_names[r.tested_level] if r.tested_level < 6 else '' }}</small></td>
+      <td>{{ r.correct }}/{{ r.total }} · {{ r.pct|round|int }}%{% if r.judged is not none %}<small class="tone-bad">integrity → {{ r.judged|round|int }}%</small>{% endif %}</td>
+      <td>{% if r.verdict %}<span class="badge {{ 'success' if r.verdict == 'strong_evidence' else 'warning' if r.verdict == 'partial_evidence' else 'danger' }}">{{ r.verdict|replace('_', ' ')|title }}</span>{% else %}—{% endif %}</td>
+      <td>{% if r.demonstrated %}<span class="badge success">✓ Demonstrated</span>{% else %}<span class="badge danger">Not yet · ~L{{ r.proposed_level }}</span>{% endif %}</td>
+      <td><select name="skill_level_{{ loop.index0 }}" aria-label="Level for {{ r.skill }}">{% for n in range(0, 6) %}<option value="{{ n }}" {{ 'selected' if r.level == n }}>L{{ n }}{{ ' · ' ~ level_names[n] if n }}</option>{% endfor %}</select>
+        <small>{{ 'was L' ~ r.previous_level if r.previous_level is not none else 'not assessed before' }}</small></td>
+      <td><input name="skill_comment_{{ loop.index0 }}" maxlength="400" placeholder="Optional"></td>
+    </tr>
+    {% endfor %}
+    </tbody></table></div>
+  {% endif %}
+
+  <h3 class="review-h">Capabilities · grade {{ c.target_band }}</h3>
+  <p class="lc-meta">Scores are 1-5 against the grade's expected level (3 = expected, 1 = the level below, 5 = the level above), filled in from the questions and the simulation. DEEP needs 3+, others must not be 1.</p>
+  <div class="table-wrap"><table class="outcome-table cap-review">
+    <thead><tr><th>Capability</th><th>Expected</th><th>Hard H1</th><th>Hard H2</th><th>Soft S1</th><th>Evidence</th><th>Comment (needed if you change a score)</th></tr></thead>
+    <tbody>
+    {% for comp in view.comps %}
+    <tr class="{{ 'short' if comp.blocking else 'ok' }}">
+      <td><b>{{ comp.comp_id }}</b> {{ comp.name }} <span class="depth-chip depth-{{ comp.depth|lower }}">{{ comp.depth|replace('_', ' ') }}</span></td>
+      <td>L{{ comp.expected_level }}</td>
+      {% for s in comp.skills %}
+      <td><select name="score_{{ comp.comp_id }}_{{ s.skill_code }}" aria-label="{{ comp.comp_id }} {{ s.skill_code }}">
+          <option value="" {{ 'selected' if s.prefill is none }}>—</option>
+          {% for n in range(1, 6) %}<option value="{{ n }}" {{ 'selected' if s.prefill == n }}>{{ n }}</option>{% endfor %}</select>
+        <small>{{ 'AI draft' if s.draft and not s.assessor else ('Tier 1' if s.auto and not s.assessor else ('yours' if s.assessor else 'to score')) }}</small></td>
+      {% endfor %}
+      <td><small>{% for s in comp.skills if s.draft %}{% for ref in s.draft.evidence_refs if ref.kind == 'quote' %}“{{ ref.text }}” {% endfor %}{% endfor %}
+        {% if comp.simulation %}<br>Scenario: {{ comp.simulation.title }}{% endif %}</small></td>
+      <td><input name="comment_{{ comp.comp_id }}" maxlength="400" placeholder="Optional"></td>
+    </tr>
+    {% endfor %}
+    </tbody></table></div>
+
+  <label for="note" class="decision-label"><b>Rationale</b> <small>(required when your decision differs from the recommendation{% if view.risk == 'high' %}; approving overrides an integrity breach and needs at least {{ view.override_min }} characters{% endif %})</small></label>
+  <textarea id="note" name="note" rows="3" maxlength="2000" placeholder="What did you weigh up? e.g. in scenario 2 they… / the integrity record…"></textarea>
+  <div class="decision-options">
+    <div class="decision-option {{ 'recommended' if rec.decision == 'approved' }}">
+      <button class="button success-button" name="decision" value="approved" type="submit">Approve &amp; certify ticked levels</button>
+      <small>The ticked job skills are certified at the level shown; un-ticked weak skills are recorded as gaps. Level-up training from the catalogue is booked on the calendar.</small>
+    </div>
+    <div class="decision-option {{ 'recommended' if rec.decision == 'rejected' }}">
+      <button class="button danger-button" name="decision" value="rejected" type="submit">Reject &amp; assign gap training</button>
+      <small>Nothing is certified; the levels shown for weak skills and capabilities are recorded as confirmed gaps, and gap training from the catalogue is booked.</small>
+    </div>
+    <div class="decision-option {{ 'recommended' if rec.decision == 'sent_back' }}">
+      <button class="button secondary" name="decision" value="sent_back" type="submit">Send back to retake</button>
+      <small>No level change or training, e.g. an integrity breach or not enough evidence. A new assessment can be started{% if view.risk == 'high' %} after the cool-off{% endif %}.</small>
+    </div>
+  </div>
+</form>
+{% elif view.decided and view.verdict.training %}
+<section class="card validation-card"><h2>Training booked</h2>
+  <ul class="next-steps">{% for t in view.verdict.training %}<li><span>{{ t.title }}{% if t.course_id %} ({{ t.course_id }}){% endif %}</span><small>{{ t.date }} · {{ t.why }}</small></li>{% endfor %}</ul></section>
+{% endif %}
+{% endblock %}

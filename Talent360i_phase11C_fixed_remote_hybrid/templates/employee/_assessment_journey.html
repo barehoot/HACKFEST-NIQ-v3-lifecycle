@@ -33,7 +33,7 @@
 {% set tier = assessment.tier if assessment else 0 %}
 {% set decided = assessment and assessment.cycle.status == 'decided' %}
 {% set tiers = [] %}
-{% for n, label in [(1, 'Tier 1 · Online test'), (2, 'Tier 2 · Workplace simulation'), (3, 'Tier 3 · Assessor check'), (4, 'Tier 4 · Decision')] %}
+{% for n, label in [(1, 'Tier 1 · Online test'), (2, 'Tier 2 · Workplace simulation'), (3, 'Manager review'), (4, 'Outcome & training')] %}
   {% set state = 'done' if (decided or n < tier) else ('current' if n == tier else 'pending') %}
   {% set _ = tiers.append((label, ({'done': 'Done', 'current': 'In progress', 'pending': 'Not started'}[state] if not (decided and n == 4) else (assessment.verdict or 'Decided'), state))) %}
 {% endfor %}

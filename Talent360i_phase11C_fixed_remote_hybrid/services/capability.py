@@ -178,8 +178,15 @@ def band_readiness(cap_cycle_id: str) -> Readiness:
 def verdict_text(r: Readiness | dict) -> str:
     data = r.to_dict() if isinstance(r, Readiness) else r
     band = data["band_id"]
+    decision = data.get("decision")  # set by the manager's review
+    if decision == "sent_back":
+        return "Sent back for a retake" + (" (assessment-integrity record)" if data.get("integrity_hold") else "")
+    if decision == "rejected":
+        return "Not yet: gap training assigned"
+    if decision == "approved" and not data["ready"]:
+        return f"Approved: skill levels certified, level-up training assigned (not yet ready for {band})"
     if data["ready"]:
-        return f"Ready for {band}"
+        return f"Ready for {band}" + (": level-up training assigned" if decision == "approved" else "")
     if data.get("integrity_hold"):
         return "Not yet: held for a high-risk assessment-integrity record (a retake opens after the cool-off)"
     if data["gate_passed"] is False:
@@ -308,13 +315,29 @@ def build_paper(cycle_id: str, framework_id: str, band_id: str, user_id: str | N
     rng.shuffle(policy)
     rng.shuffle(c3_sjt)
     chosen += [i["question_id"] for i in policy[:8]] + [i["question_id"] for i in c3_sjt[:4]]
-    seeded_mod = agent_modules.seeded_error()
-    rows, key = seeded_mod.build_pack(band_id, _seed_for(cycle_id))
-    pack_id = store.save_pack(band_id=band_id, seed=_seed_for(cycle_id), rows=rows, key=key)
     role, skill_items, job_skills = pick_skill_items(user_id) if user_id else (None, [], [])
-    return {"items": chosen, "pack_id": pack_id, "needs_items": needs, "seeded_covers": sorted(map(list, seeded)),
+    # The seeded-error data pack only where the work is data-heavy (or C1 is DEEP at the grade). Elsewhere C1 is
+    # gauged by its questions above and a planted inconsistency in one simulation scenario.
+    pack_id = None
+    if not user_id or needs_data_pack(job_skills, expect):
+        seeded_mod = agent_modules.seeded_error()
+        rows, key = seeded_mod.build_pack(band_id, _seed_for(cycle_id))
+        pack_id = store.save_pack(band_id=band_id, seed=_seed_for(cycle_id), rows=rows, key=key)
+    return {"items": chosen, "pack_id": pack_id, "needs_items": needs,
+            "seeded_covers": sorted(map(list, seeded)) if pack_id else [],
             "tasks": pick_work_tasks(cycle_id, framework_id, band_id, coding=needs_coding(job_skills)),
             "role": role, "skill_items": skill_items, "job_skills": job_skills}
+
+
+DATA_SKILL_WORDS = ("reconcil", "report", "data", "analy", "validation", "quality", "variance", "forecast",
+                    "consolidation", "audit", "controls", "close", "journal", "statement")
+
+
+def needs_data_pack(job_skills: list[dict] | None, expect: dict) -> bool:
+    if (expect.get("C1") or {}).get("depth") == "DEEP":
+        return True
+    names = " ".join(f" {str(s.get('skill') or '').lower()} " for s in job_skills or [])
+    return any(word in names for word in DATA_SKILL_WORDS)
 
 
 # A coding / SQL task only when the job profile asks for that kind of skill.
@@ -546,8 +569,12 @@ def start_cycle(*, user_id: str, target_band: str | None, assessor_id: str | Non
     purpose = reachable(fw["framework_id"], current, target)
     if not purpose:
         raise CapabilityError("CAP_TARGET", f"{target} isn't the next step from {current}.")
+    # The person's line manager reviews the completed assessment (as in the MVP's validation queue); the
+    # assessor chosen at start reviews only when there's no line manager.
+    if person.get("manager_id") and person["manager_id"] != user_id:
+        assessor_id = person["manager_id"]
     if not assessor_id:
-        raise CapabilityError("CAP_ASSESSOR", "Choose who will confirm the Tier 2 scores (the assessor).")
+        raise CapabilityError("CAP_ASSESSOR", "This person has no line manager: choose who will review the assessment.")
     if assessor_id not in {u["user_id"] for u in assessor_options()}:
         raise CapabilityError("CAP_ASSESSOR", "The assessor must be a manager, leader or HR partner.")
     if assessor_id == user_id:
@@ -981,15 +1008,20 @@ def scenario_count(band_id: str) -> int:
     return SIM_SCENARIOS.get((band_id or "B")[:1], 3)
 
 
-def sim_capabilities(cycle: dict) -> list[dict]:
+def sim_capabilities(cycle: dict, *, with_c1: bool = False) -> list[dict]:
     """The competencies the simulation must draw out: every DEEP / AI INTERVIEW one at the target grade,
-    plus C10 Communication (the written message)."""
+    plus C10 Communication (the written message), C1 when there was no data pack (the planted
+    inconsistency), and any competency Tier 1 left unscored (e.g. C2 when the role has no coding task)."""
     fw = store.require_framework(cycle["framework_id"])
     expect = store.expectations(fw["framework_id"], cycle["target_band"])
     names = {c["comp_id"]: c["name"] for c in store.competencies(fw["framework_id"])}
     wanted = [cid for cid, e in sorted(expect.items(), key=lambda kv: int(kv[0][1:])) if e["depth"] in ("DEEP", "AI_INTERVIEW")]
-    if "C10" in expect and "C10" not in wanted:
-        wanted.append("C10")
+    scored = {(r["comp_id"], r["skill_code"]) for r in store.scores(cycle["cap_cycle_id"])} if cycle.get("cap_cycle_id") else set()
+    unscored = [cid for cid, e in sorted(expect.items(), key=lambda kv: int(kv[0][1:]))
+                if e["depth"] != "GATE" and cycle.get("cap_cycle_id") and any((cid, code) not in scored for code in SKILL_CODES)]
+    for extra in (["C1"] if with_c1 else []) + ["C10"] + unscored:
+        if extra in expect and extra not in wanted:
+            wanted.insert(0, extra) if extra == "C1" else wanted.append(extra)
     out = []
     for cid in wanted:
         level = expect[cid]["expected_level"]
@@ -1048,10 +1080,11 @@ def _build_simulation(cycle: dict) -> dict:
     if not role:
         tier2 = {"unavailable": "No job profile is on file, so there are no workplace scenarios; your assessor scores this part."}
     else:
+        planted = not (tier1.get("paper") or {}).get("pack_id")  # no data pack: C1 through a planted inconsistency
         try:
             result = api_client.backend_case_studies(role["role_id"], score, max_questions=scenario_count(cycle["target_band"]),
-                                                     capabilities=sim_capabilities(cycle), communication=True,
-                                                     timeout=SIM_TIMEOUT) or {}
+                                                     capabilities=sim_capabilities(cycle, with_c1=planted), communication=True,
+                                                     inconsistency=planted, timeout=SIM_TIMEOUT) or {}
         except BackendAPIError:
             result = {}
         if result.get("case_studies"):
@@ -1560,6 +1593,237 @@ def _record_job_skills(cycle: dict, tier1: dict, by: str, *, hold: bool) -> int:
     return written
 
 
+# ---------------------------------------------------------------------------
+# Manager review (the MVP's validation gate, for the whole assessment): the line manager sees the
+# assessment report and the simulation, every level already filled in from the assessment, adjusts
+# with comments, and decides. Approve: the ticked job-skill levels are certified and level-up training
+# is booked; reject: confirmed gaps are recorded and gap training is booked; send back: a retake, nothing
+# recorded. Training comes from the training catalogue.
+# ---------------------------------------------------------------------------
+
+DECISIONS = ("approved", "rejected", "sent_back")
+MAX_TRAINING = 6
+
+
+def _prefill(skill: dict) -> int | None:
+    """The score the review form starts from: the manager's own, else the AI draft, else Tier 1."""
+    for key in ("assessor", "draft", "auto"):
+        if skill.get(key):
+            return skill[key]["score"]
+    return None
+
+
+def _fails(depth: str, score: int | None) -> bool:
+    return score is None or (score < 3 if depth == "DEEP" else score == 1)
+
+
+def review_view(cycle_id: str, user: dict) -> dict:
+    from services import integrity, progression
+
+    view = confirm_view(cycle_id, user)
+    cycle = view["cycle"]
+    tier1 = _tier1(cycle)
+    tier2 = tier1.get("tier2") or {}
+    for comp in view["comps"]:
+        for s in comp["skills"]:
+            s["prefill"] = _prefill(s)
+        comp["blocking"] = any(_fails(comp["depth"], s["prefill"]) for s in comp["skills"])
+    jobs = view["job_skills"]
+    shown = sum(1 for r in jobs if r["demonstrated"])
+    gate = view["gate"]
+    record = view["proctoring"]
+    risk = record["risk"] if record and record.get("proctored") else None
+    blocking = [c["comp_id"] for c in view["comps"] if c["blocking"]]
+    reasons = [f"{shown} of {len(jobs)} job skills shown at the tested level" if jobs else "no job-skill questions"]
+    reasons.append("capabilities at the grade's expected level" if not blocking else f"capability gaps: {', '.join(blocking)}")
+    if gate is not None:
+        reasons.append("C3 Responsible-AI gate " + ("passed" if gate["passed"] else "not passed"))
+    strong = (not jobs or 100 * shown / len(jobs) >= progression.PASS_PCT) and not blocking and bool(gate and gate["passed"])
+    decision = "approved" if strong else "rejected"
+    if risk == "high":
+        decision = "sent_back"
+        reasons.insert(0, "assessment-integrity breach: " + "; ".join(record["reasons"]))
+    elif risk == "medium":
+        reasons.append(f"integrity risk medium: {integrity.MEDIUM_MCQ_PENALTY} points off each question score")
+    evidence = tier2.get("evidence") or {}
+    by_case = {r.get("question_id"): r for r in evidence.get("evidence_results") or []}
+    scenarios = []
+    for case in (tier2.get("case_study") or {}).get("case_studies") or []:
+        turns = ((tier2.get("state") or {}).get("transcripts") or {}).get(case["question_id"]) or []
+        scenarios.append({**case, "turns": turns, "evidence": by_case.get(case["question_id"]),
+                          "end": SIM_END.get(((tier2.get("state") or {}).get("completed") or {}).get(case["question_id"]))})
+    result = tier1.get("result") or {}
+    verdict = json.loads(cycle["verdict_json"]) if cycle.get("verdict_json") else None
+    return {**view, "tier1": result, "scenarios": scenarios, "evidence_report": evidence, "risk": risk,
+            "recommendation": {"decision": decision, "band": "strong" if strong and risk != "high" else "low", "reasons": reasons},
+            "awaiting": cycle["status"] == "confirming", "decided": cycle["status"] == "decided", "verdict": verdict,
+            "stage": {"tier1": "Tier 1 online test not submitted yet", "tier2": "Tier 2 workplace simulation in progress"}.get(cycle["status"])}
+
+
+def review_decide(cycle_id: str, form: dict, certify: list[str], user: dict, today: date | None = None) -> dict:
+    from services import integrity
+
+    cycle = _cycle(cycle_id)
+    _require_assessor(cycle, user)
+    if cycle["status"] != "confirming":
+        raise CapabilityError("CAP_STATUS", "This assessment isn't waiting for your review.", 409)
+    decision = str(form.get("decision") or "")
+    if decision not in DECISIONS:
+        raise CapabilityError("CAP_DECISION", "Choose approve, reject or send back.")
+    notes = sanitise_text(form.get("note"), 2000)
+    view = review_view(cycle_id, user)
+    rec = view["recommendation"]["decision"]
+    high = view["risk"] == "high"
+    if decision != rec and decision != "sent_back" and len(notes) < 10:
+        raise CapabilityError("CAP_RATIONALE", "Your decision differs from the recommendation, so add a short rationale for the record.")
+    if decision == "approved" and high and len(notes) < integrity.OVERRIDE_MIN_CHARS:
+        raise CapabilityError("CAP_INTEGRITY", "This assessment has a high-risk integrity record. Approving it overrides the "
+                                               f"recommendation: explain why in at least {integrity.OVERRIDE_MIN_CHARS} characters.")
+    # 1. Capability scores: every competency skill, starting from the filled-in score; a change needs a comment.
+    pending = []
+    for comp in view["comps"]:
+        comment = sanitise_text(form.get(f"comment_{comp['comp_id']}"), 400)
+        for s in comp["skills"]:
+            raw = str(form.get(f"score_{comp['comp_id']}_{s['skill_code']}") or s["prefill"] or "").strip()
+            if not raw.isdigit() or not 1 <= int(raw) <= 5:
+                if decision == "sent_back":
+                    continue
+                raise CapabilityError("CAP_SCORE", f"{comp['comp_id']} {s['skill_code']}: choose a score from 1 to 5.")
+            score = int(raw)
+            base = s["draft"] or s["auto"]
+            if base and score != base["score"] and len(comment) < 10:
+                raise CapabilityError("CAP_SCORE_REASON", f"Add a comment on {comp['comp_id']} {comp['name']}: you changed "
+                                                          f"{s['skill_code']} from {base['score']} to {score}.")
+            if not s["assessor"] or s["assessor"]["score"] != score:
+                pending.append((comp["comp_id"], s["skill_code"], score, comment or None, base))
+    # 2. Job-skill levels (filled in from the assessment).
+    tier1 = _tier1(cycle)
+    rows = tier1.get("skills") or []
+    confirmed = dict(tier1.get("skills_confirmed") or {})
+    for index, row in enumerate(rows):
+        raw = str(form.get(f"skill_level_{index}") or "").strip()
+        level = int(raw) if raw.isdigit() and 0 <= int(raw) <= 5 else (confirmed.get(row["skill"]) or {}).get("level", row["proposed_level"])
+        confirmed[row["skill"]] = {"level": level, "reason": sanitise_text(form.get(f"skill_comment_{index}"), 400) or None,
+                                   "by": user["id"], "at": store.now()}
+    for comp_id, code, score, reason, base in pending:
+        store.add_score(cycle_id, comp_id, code, score, "assessor", scored_by=user["id"], rationale=reason,
+                        evidence_refs=list(base["evidence_refs"]) if base else [])
+    tier1["skills_confirmed"] = confirmed
+    readiness = band_readiness(cycle_id)
+    if decision != "sent_back" and not readiness.complete:
+        raise CapabilityError("CAP_INCOMPLETE", "Score every competency skill (and the C3 gate must be decided) before deciding.")
+    verdict = readiness.to_dict()
+    record = view["proctoring"]
+    if record and record.get("proctored"):
+        verdict["integrity"] = {"risk": record["risk"], "reasons": record["reasons"]}
+    if decision != "approved":
+        verdict["ready"] = False
+    if decision == "sent_back" and high:
+        verdict["integrity_hold"] = True
+    if decision == "approved" and high:
+        verdict["integrity_override"] = notes
+    verdict.update(decision=decision, notes=notes or None, decided_by=user["id"], recommended=rec)
+    # 3. The skill record and the training, from the catalogue.
+    certify = set(certify or [])
+    job = [r for r in job_skill_rows(tier1)]
+    recorded, training = _record_review(cycle, tier1, job, decision, certify, user["id"])
+    training_items = _training_for(cycle, decision, job, certify, readiness, view["comps"])
+    booked = _book_training(cycle, tier1, training_items, decision, user["id"], today or date.today())
+    verdict.update(recorded=recorded, training=booked)
+    if not store.update_cycle(cycle_id, expect_status="confirming", status="decided", decided_at=store.now(),
+                              verdict_json=json.dumps(verdict), tier1_json=json.dumps(tier1)):
+        raise CapabilityError("CAP_STATUS", "Someone decided this assessment a moment ago. Reload to see it.", 409)
+    if high and decision != "approved":
+        integrity.report_repeat({"cycle_id": cycle_id, "user_id": cycle["user_id"]}, user["id"])
+    label = {"approved": "approved", "rejected": "reviewed: gap training assigned", "sent_back": "sent back for a retake"}[decision]
+    engagement.notify([cycle["user_id"]], "capability", f"Your skills & capability assessment was {label}",
+                      f"{len(booked)} training session(s) booked on your calendar." if booked else "Open it for the details.",
+                      f"/cap/cycles/{cycle_id}")
+    governance.record_audit(user["id"], user["role"], f"cap_review_{decision}", f"/cap/cycles/{cycle_id}/review",
+                            details={"recommended": rec, "certified": sum(1 for r in recorded if r["basis"] == "certified"),
+                                     "training": len(booked), "scores_changed": len(pending)})
+    return {"decision": decision, "recorded": recorded, "training": booked, "verdict": verdict_text(verdict)}
+
+
+def _record_review(cycle: dict, tier1: dict, rows: list[dict], decision: str, certify: set, by: str):
+    """Approve: the ticked skills are certified at their level, other unshown ones recorded as gaps.
+    Reject: nothing certified; the unshown skills are recorded as confirmed gaps. Send back: nothing."""
+    role = (tier1.get("paper") or {}).get("role") or {}
+    if decision == "sent_back" or not rows or not role.get("role_id"):
+        return [], []
+    base = {"user_id": cycle["user_id"], "role_id": role["role_id"], "cycle_id": None, "certified_by": by}
+    certified = [r for r in rows if decision == "approved" and r["skill"] in certify and r["level"] >= 1]
+    gaps = [r for r in rows if r not in certified and (not r["demonstrated"] or r["level"] < r["tested_level"])]
+    if certified:
+        db.add_certifications(**base, levels=[(r["skill"], r["level"], r["previous_level"]) for r in certified])
+    if gaps:
+        db.add_certifications(**base, basis="assessed", levels=[(r["skill"], r["level"], r["previous_level"]) for r in gaps])
+    return ([{"skill": r["skill"], "level": r["level"], "basis": "certified"} for r in certified]
+            + [{"skill": r["skill"], "level": r["level"], "basis": "gap"} for r in gaps]), []
+
+
+def _training_for(cycle, decision, rows, certify, readiness, comps) -> list[dict]:
+    """Level-up after an approval, gap training after a rejection; courses from the training catalogue."""
+    items = []
+    if decision == "approved":
+        for r in rows:
+            if r["skill"] in certify and r["level"] < 5:
+                items.append({"skill": r["skill"], "comp_id": r["comp_id"] or "C4", "level": r["level"] + 1,
+                              "why": f"Level-up: {r['skill']} L{r['level']} → L{r['level'] + 1}"})
+        for c in comps:
+            if not c.get("blocking") and len(items) < MAX_TRAINING:
+                items.append({"skill": c["name"], "comp_id": c["comp_id"], "level": c["expected_level"] + 1,
+                              "why": f"Level-up: {c['comp_id']} {c['name']} towards L{c['expected_level'] + 1}"})
+    elif decision == "rejected":
+        for r in rows:
+            if not r["demonstrated"] or r["level"] < r["tested_level"]:
+                items.append({"skill": r["skill"], "comp_id": r["comp_id"] or "C4", "level": r["tested_level"],
+                              "why": f"Gap: {r['skill']} L{r['level']} → L{r['tested_level']}"})
+        for s in readiness.blocking:
+            items.append({"skill": s.name or s.comp_id, "comp_id": s.comp_id, "level": s.expected_level,
+                          "why": f"Gap: {s.comp_id} {s.skill_code} scored {s.score} (needs {'3' if s.depth == 'DEEP' else '2'}+)"})
+        if readiness.gate_passed is False:
+            items.append({"skill": "Responsible AI", "comp_id": "C3", "level": 2, "why": "Gap: the C3 Responsible-AI gate"})
+    seen, out = set(), []
+    for item in items:
+        course = _course_for(item["comp_id"], item["level"])
+        key = (course or {}).get("course_id") or item["why"]
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({**item, "course": course})
+    return out[:MAX_TRAINING]
+
+
+def _book_training(cycle, tier1, items, decision, by, today) -> list[dict]:
+    """Books each course on the person's calendar, a week apart from the next working day, and adds it as a
+    development action."""
+    from services import schedule
+
+    role_id = ((tier1.get("paper") or {}).get("role") or {}).get("role_id")
+    booked, actions = [], []
+    day = schedule.add_business_days(today + timedelta(days=1), 0)
+    for item in items:
+        course = item["course"]
+        title = course["title"] if course else item["why"]
+        db.create_event(event_type="training", title=title, event_date=day.isoformat(), start_time="10:00",
+                        duration_minutes=60, user_id=cycle["user_id"], role_id=role_id, skill=item["skill"][:120],
+                        course_id=course["course_id"] if course else None,
+                        notes=f"{'Level-up' if decision == 'approved' else 'Gap'} training after the skills & capability "
+                              f"assessment · {item['why']}"[:400], created_by=by)
+        booked.append({"title": title, "course_id": course["course_id"] if course else None, "date": day.isoformat(),
+                       "why": item["why"]})
+        actions.append({"title": item["why"][:140], "action_type": "training", "skill": item["skill"][:120],
+                        "due_date": (day + timedelta(days=30)).isoformat(),
+                        "detail": (f"Course {course['course_id']}: {course['title']}" if course else item["why"])[:500],
+                        "success_measure": "Completes the course and shows the level in real work at the next assessment.",
+                        "source": "plan"})
+        day = schedule.add_business_days(day + timedelta(days=7), 0)
+    if actions:
+        lifecycle_store.add_actions(cycle["user_id"], actions, by)
+    return booked
+
+
 def scorecard(cycle_id: str, user: dict) -> dict:
     cycle = _cycle(cycle_id)
     if not can_view(cycle, user):
@@ -1625,8 +1889,8 @@ def competency_scores(user_id: str) -> dict | None:
     {"cycle", "verdict", "rows": {comp_id: {"score", "expected_level", "depth", "passed"}}}. A
     competency's score is its lowest skill score; None while any of its skills is unscored."""
     cycle = _latest_cycles([user_id]).get(user_id)
-    if not cycle:
-        return None
+    if not cycle or cycle["status"] != "decided":
+        return None  # nothing is shown before the manager's decision
     if cycle["status"] == "decided" and cycle.get("verdict_json"):
         data = json.loads(cycle["verdict_json"])
     else:

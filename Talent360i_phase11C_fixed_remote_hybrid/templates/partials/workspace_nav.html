@@ -79,7 +79,7 @@
     {% endcall %}
     {% call group("manager-nav-3", "Assessments") %}
       <a href="/cap/cycles" class="{{ 'active' if path == '/cap/cycles' else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Team Assessments</span></a>
-      <a href="/manager/validations" class="{{ 'active' if path.startswith(('/manager/validations', '/manager/assessments')) else '' }}">{{ icon('check') }}<span class="sidebar-link-label">Earlier Skill-Test Reviews</span></a>
+      <a href="/manager/validations" class="{{ 'active' if path.startswith(('/manager/validations', '/manager/assessments')) else '' }}">{{ icon('check') }}<span class="sidebar-link-label">Validation Queue</span></a>
       <a href="/cap/my" class="{{ 'active' if my_cap_active else '' }}">{{ icon('target') }}<span class="sidebar-link-label">My Assessments</span></a>
     {% endcall %}
     {% call group("manager-nav-4", "Development and mobility") %}

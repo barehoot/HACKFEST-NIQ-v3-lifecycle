@@ -1334,10 +1334,10 @@ def backend_score(items, answers):
 
 
 def backend_case_studies(role_id, score, max_questions: int = 3, capabilities=None, communication: bool = False,
-                         timeout=None):
-    if capabilities or communication:
+                         inconsistency: bool = False, timeout=None):
+    if capabilities or communication or inconsistency:
         return backend_api.case_studies(role_id, score, max_questions=max_questions, capabilities=capabilities,
-                                        communication=communication, timeout=timeout)
+                                        communication=communication, inconsistency=inconsistency, timeout=timeout)
     return backend_api.case_studies(role_id, score, max_questions=max_questions)
 
 

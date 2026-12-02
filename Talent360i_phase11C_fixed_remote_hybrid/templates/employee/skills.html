@@ -12,7 +12,7 @@
 <section class="card cap-panel">
   <div class="card-toolbar"><div><h2>Capabilities by pillar</h2>
     <p>Your skills and the GDO capabilities are one model: every skill below sits in one of these 12 competencies.{% if cap_band %} Your grade: <b>{{ cap_band }}</b>.{% endif %}
-    {% if cap_scores %}{{ 'Result: ' ~ cap_scores.verdict if cap_scores.verdict else 'Assessment in progress (' ~ cap_scores.cycle.cap_cycle_id ~ ').' }}{% else %}No capability assessment yet.{% endif %}</p></div>
+    {% if cap_scores %}{{ 'Result: ' ~ cap_scores.verdict if cap_scores.verdict else 'Assessment in progress (' ~ cap_scores.cycle.cap_cycle_id ~ ').' }}{% else %}No decided assessment yet: results appear here after your manager's review.{% endif %}</p></div>
     <a class="button secondary" href="/cap/my">Capability assessments</a></div>
   <div class="cap-pillars">
     {% for number, name, verb, tagline, comps in pillars %}

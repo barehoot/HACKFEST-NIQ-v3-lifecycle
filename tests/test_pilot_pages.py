@@ -34,8 +34,8 @@ def site(portal):  # noqa: F811
     portal.api_client.backend_code_review = code
 
     # Agent 4's workplace simulation: job-skill scenarios that also carry the grade's competencies.
-    def case_studies(role_id, score, max_questions=3, capabilities=None, communication=False, timeout=None):
-        CALLS.append(("cases", role_id, max_questions, [c["comp_id"] for c in capabilities or []], communication))
+    def case_studies(role_id, score, max_questions=3, capabilities=None, communication=False, inconsistency=False, timeout=None):
+        CALLS.append(("cases", role_id, max_questions, [c["comp_id"] for c in capabilities or []], communication, inconsistency))
         skills = [s["skill"] for s in score["by_skill"]] or ["Skill A"]
         groups = [[] for _ in range(max_questions)]
         for i, cap in enumerate(capabilities or []):
@@ -103,7 +103,9 @@ def test_full_capability_cycle_through_the_pages(site):
     assert 'id="sidebar"' not in paper.text and "exam-mode" in paper.text and "Assessment in progress" in paper.text
     assert f'data-endpoint="/cap/integrity/{cycle_id}"' in paper.text and "proctor.js" in paper.text
     # One question per screen with a navigator, then the data pack; each part time bound.
-    assert "tier1.js" in paper.text and "Part 1 · Questions" in paper.text and "Part 2 · Data pack" in paper.text
+    assert "tier1.js" in paper.text and "Part 1 · Questions" in paper.text
+    # The data pack: C1 is DEEP at B3 in the framework, so it is kept here (see the conditional test below).
+    assert "Part 2 · Data pack" in paper.text
     assert paper.text.count('class="question-panel"') == paper.text.count('data-question="') > 2  # one screen each
     assert re.search(r'data-phase="questions" data-seconds="\d+"', paper.text)
     # Nothing tells the person which questions are job-skill and which are capability ones.
@@ -134,6 +136,7 @@ def test_full_capability_cycle_through_the_pages(site):
     assert f'data-endpoint="/cap/integrity/{cycle_id}"' in page.text and "Scenario 1 of 3" in page.text
     cases = next(c for c in CALLS if c[0] == "cases")
     assert cases[2] == 3 and cases[4] is True and "C10" in cases[3]  # by grade; written message; communication probed
+    assert cases[5] is False  # the data pack covered C1, so no planted inconsistency
     assert "Communication &amp; Influence" not in page.text  # the competencies probed are never named to the person
     for _ in range(3):
         sim = emp.get(f"/cap/cycles/{cycle_id}/simulation").text
@@ -152,29 +155,50 @@ def test_full_capability_cycle_through_the_pages(site):
     skills = {s["skill"]: s for s in _json.loads(store.get_cycle(cycle_id)["tier1_json"])["skills"]}
     assert skills["Skill A"]["verdict"] == "strong_evidence" and skills["Skill A"]["demonstrated"]
 
-    lead = site.login("leader.one")
-    confirm = lead.get(f"/cap/cycles/{cycle_id}/confirm")
-    assert confirm.status_code == 200 and "Confirm scores" in confirm.text and "Workplace simulation: Month-end issue" in confirm.text
-    assert "TIER 3 OF 4" in confirm.text and "Job skills" in confirm.text and "Assessment integrity" in confirm.text
-    fields = {"csrf_token": _token(lead, "/cap/my")}
-    for name in set(re.findall(r'name="(score_C\d+_(?:H1|H2|S1))"', confirm.text)):
-        fields[name] = "3"
-        fields[name.replace("score_", "reason_")] = "Seen in the simulation and in real work records."
-    # Tier 3, job skills: a level different from the proposal needs a reason.
-    refused = lead.post(f"/cap/cycles/{cycle_id}/confirm", data={**fields, "skill_level_0": "4"})
-    assert refused.status_code == 400 and "Say why Skill A is L4" in refused.text
-    saved = lead.post(f"/cap/cycles/{cycle_id}/confirm", data={**fields, "skill_level_0": "3"})
-    assert saved.status_code == 303, saved.text[:800]
-    decided = lead.post(f"/cap/cycles/{cycle_id}/decide", data={"csrf_token": _token(lead, "/cap/my")})
+    # Nothing shows the person a result mid-assessment: only that it's with the manager.
+    waiting = emp.get(f"/cap/cycles/{cycle_id}").text
+    assert "with " in waiting and "for review" in waiting and "Scorecard · target" not in waiting and "/5" not in waiting
+    assert "Capabilities by pillar" in emp.get("/employee/skills").text and "results appear here after your manager" in \
+        emp.get("/employee/skills").text
+
+    # The line manager (not a separately chosen assessor) reviews it in the Validation Queue.
+    assert store.get_cycle(cycle_id)["assessor_id"] == "M-ONE"
+    queue = mgr.get("/manager/validations").text
+    assert "Skills &amp; capability assessments to review" in queue and f"/cap/cycles/{cycle_id}/review" in queue
+    review = mgr.get(f"/cap/cycles/{cycle_id}/review")
+    assert review.status_code == 200 and "MANAGER GATE" in review.text and "Workplace simulation" in review.text
+    assert "Month-end issue 1" in review.text and "The supplier pushes back" in review.text  # the scenario conversation
+    assert "Outcome &amp; decision" in review.text and "Recommended:" in review.text and "ASSESSMENT INTEGRITY" in review.text
+    # Every level is filled in from the assessment: the job skills and the capability scores.
+    assert re.search(r'name="skill_level_0"[^>]*>.*?<option value="3" selected', review.text, re.S)
+    assert re.search(r'name="score_C10_S1"[^>]*>.*?<option value="3" selected', review.text, re.S)
+    assert 'value="Skill A" checked' in review.text and 'value="Skill B" checked' not in review.text
+    assert mgr.get(f"/cap/cycles/{cycle_id}/confirm").status_code == 303  # the old confirm step leads here
+    token = _token(mgr, f"/cap/cycles/{cycle_id}/review")
+    # A changed capability score needs a comment; a decision against the recommendation needs a rationale.
+    changed = mgr.post(f"/cap/cycles/{cycle_id}/review", data={"csrf_token": token, "decision": "rejected", "score_C10_S1": "1",
+                                                               "note": "Not ready on communication yet."})
+    assert changed.status_code == 400 and "Add a comment on C10" in changed.text, re.findall(r"Not recorded:</b>([^<]*)", changed.text)
+    rec = "approved" if "Recommended: Approve" in review.text else "rejected"
+    other = "rejected" if rec == "approved" else "approved"
+    against = mgr.post(f"/cap/cycles/{cycle_id}/review", data={"csrf_token": token, "decision": other, "certify": ["Skill A"]})
+    assert against.status_code == 400 and "differs from the recommendation" in against.text
+    decided = mgr.post(f"/cap/cycles/{cycle_id}/review", data={"csrf_token": token, "decision": "approved", "certify": ["Skill A"],
+                                                               "note": "Solid in the simulation and the role questions."})
     assert decided.status_code == 303, decided.text[:800]
-    assert store.get_cycle(cycle_id)["status"] == "decided"
-    # Tier 4 wrote the job skills to the skill record: Skill A certified at L3, Skill B a confirmed gap.
+    assert store.get_cycle(cycle_id)["status"] == "decided" and "certified" in mgr.get("/manager/validations").text
+    verdict = _json.loads(store.get_cycle(cycle_id)["verdict_json"])
+    assert verdict["decision"] == "approved" and verdict["training"]
+    # Approve: Skill A certified at L3 and Skill B a confirmed gap; level-up training booked from the catalogue.
     assert [(c["skill"], c["level"]) for c in site.db.list_certifications(["E-C"])] == [("Skill A", 3)]
     assert [c["skill"] for c in site.db.list_certifications(["E-C"], basis="assessed")] == ["Skill B"]
+    events = [e for e in site.db.list_events("2000-01-01", "2100-01-01", user_id="E-C") if e["event_type"] == "training"]
+    assert events and all(e["course_id"] and e["course_id"].startswith("CAP-") for e in events)
+    assert all("Level-up" in e["notes"] for e in events)
     final = emp.get(f"/cap/cycles/{cycle_id}").text
-    assert "Ready for B3" in final or "Not yet" in final
-    # The assessor can never confirm their own cycle; the subject can't open the confirm page.
-    assert emp.get(f"/cap/cycles/{cycle_id}/confirm").status_code == 403
+    assert "Outcome" in final and "Skill A L3" in final and "Training booked for you" in final
+    # The person can't open the review.
+    assert emp.get(f"/cap/cycles/{cycle_id}/review").status_code == 403
     # Skills and capabilities are one page: the competency scores sit with the skills, grouped by pillar.
     skills = emp.get("/employee/skills").text
     assert "My Skills &amp; Capabilities" in skills and "Capabilities by pillar" in skills
@@ -190,6 +214,22 @@ def test_coding_task_only_when_the_job_profile_needs_it(site):
     assert [t["kind"] for t in capability.pick_work_tasks("CC-X", fw["framework_id"], "B3", coding=True)] == ["coding"]
     assert capability.pick_work_tasks("CC-X", fw["framework_id"], "B3", coding=False) == []
     assert capability.scenario_count("B3") == 3 and capability.scenario_count("P6") == 4 and capability.scenario_count("M5") == 4
+
+
+def test_data_pack_only_where_the_work_or_the_grade_calls_for_it(site):
+    """C1 DEEP at the grade, or a data-heavy job profile -> the data pack; otherwise C1 is gauged by its
+    questions and a planted inconsistency in one simulation scenario."""
+    from services import capability
+    fw = capability.store.require_framework()
+    expect = lambda band: capability.store.expectations(fw["framework_id"], band)  # noqa: E731
+    process_job = [{"skill": "Invoice Processing (PO & non-PO)"}, {"skill": "Vendor communication"}]
+    assert capability.needs_data_pack(process_job, expect("B3"))  # C1 is DEEP at B3
+    assert not capability.needs_data_pack(process_job, expect("B4"))  # C1 AUTOMATED at B4
+    assert not capability.needs_data_pack(process_job, expect("M5"))
+    assert capability.needs_data_pack([{"skill": "AP reconciliations (subledger/GL)"}], expect("M5"))  # data-heavy job
+    cycle = {"framework_id": fw["framework_id"], "target_band": "B4"}
+    assert [c["comp_id"] for c in capability.sim_capabilities(cycle, with_c1=True)][0] == "C1"
+    assert "C1" not in [c["comp_id"] for c in capability.sim_capabilities(cycle)]
 
 
 def test_capability_tiers_are_proctored_with_the_same_strike_rules(site, monkeypatch):
@@ -219,19 +259,20 @@ def test_capability_tiers_are_proctored_with_the_same_strike_rules(site, monkeyp
     # The simulation is locked too: it closes as it stands and moves on to the assessor.
     assert emp.get(f"/cap/cycles/{cycle_id}/simulation").status_code == 303
     assert store.get_cycle(cycle_id)["status"] == "confirming"
-    lead = site.login("leader.one")
-    page = lead.get(f"/cap/cycles/{cycle_id}/confirm").text
-    assert "High risk" in page and "Override reason" in page
-    fields = {"csrf_token": _token(lead, "/cap/my")}
+    page = mgr.get(f"/cap/cycles/{cycle_id}/review").text
+    assert "High risk" in page and "Recommended: Send back to retake" in page
+    token = _token(mgr, f"/cap/cycles/{cycle_id}/review")
+    fields = {"csrf_token": token}
     for name in set(re.findall(r'name="(score_C\d+_(?:H1|H2|S1))"', page)):
-        fields[name], fields[name.replace("score_", "reason_")] = "3", "Scored from the assessor's own live check."
-    assert lead.post(f"/cap/cycles/{cycle_id}/confirm", data=fields).status_code == 303
-    short = lead.post(f"/cap/cycles/{cycle_id}/decide", data={"csrf_token": fields["csrf_token"], "override": "fine"})
+        fields[name] = "3"
+    fields.update({f"comment_{c}": "Scored from the manager's own observation." for c in re.findall(r'name="comment_(C\d+)"', page)})
+    short = mgr.post(f"/cap/cycles/{cycle_id}/review", data={**fields, "decision": "approved", "note": "Looks fine overall."})
     assert short.status_code == 400 and "at least 30 characters" in short.text
-    assert lead.post(f"/cap/cycles/{cycle_id}/decide", data={"csrf_token": fields["csrf_token"]}).status_code == 303
+    assert mgr.post(f"/cap/cycles/{cycle_id}/review", data={**fields, "decision": "sent_back"}).status_code == 303
     import json as _json
     verdict = _json.loads(store.get_cycle(cycle_id)["verdict_json"])
     assert verdict["integrity_hold"] and verdict["ready"] is False and verdict["integrity"]["risk"] == "high"
+    assert verdict["decision"] == "sent_back" and verdict["training"] == [] and verdict["recorded"] == []
     # A new cycle waits for the cool-off.
     again = mgr.post("/cap/cycles", data={"person_id": "E-B", "target_band": "", "assessor_id": "L-ONE", "csrf_token": token})
     assert again.status_code == 400 and "opens on" in again.text

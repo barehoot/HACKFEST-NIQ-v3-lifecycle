@@ -4,8 +4,8 @@
 <a class="text-link" href="{{ '/cap/cycles' if current_user.role in ('manager', 'leader', 'hr', 'admin') and not is_subject else '/cap/my' }}">← Back</a>
 <div class="page-heading" style="margin-top:8px"><div><p class="eyebrow">{{ c.cap_cycle_id }} · {{ c.purpose|upper }} · {{ c.current_band }} → {{ c.target_band }}{% if card.band %} {{ card.band.title }}{% endif %}</p>
   <h1>{{ c.person_name }}</h1>
-  <p>Assessor: <b>{{ c.assessor_name or '—' }}</b> · Stage: <b>{{ c.status }}</b>{% if card.frozen %} · verdict frozen {{ c.decided_at[:10] }}{% endif %} · Framework {{ d.framework_id }}</p></div>
-  {% if is_assessor and c.status in ('tier2', 'confirming') %}<a class="button primary" href="/cap/cycles/{{ c.cap_cycle_id }}/confirm">Confirm scores →</a>{% endif %}
+  <p>Reviewer: <b>{{ c.assessor_name or '—' }}</b>{% if not is_subject %} · Stage: <b>{{ c.status }}</b>{% if card.frozen %} · decided {{ c.decided_at[:10] }}{% endif %}{% endif %}</p></div>
+  {% if is_assessor and c.status in ('confirming', 'decided') %}<a class="button primary" href="/cap/cycles/{{ c.cap_cycle_id }}/review">{{ 'Review & decide →' if c.status == 'confirming' else 'Open the review →' }}</a>{% endif %}
   {% if is_subject and c.status == 'tier1' %}<a class="button primary" href="/cap/cycles/{{ c.cap_cycle_id }}/tier1">Start Tier 1 (proctored) →</a>{% endif %}
 </div>
 {% if notice %}<div class="flash ok" role="status">{{ notice }}</div>{% endif %}
@@ -14,19 +14,31 @@
 <ol class="tier-steps" aria-label="Assessment tiers">
   {% for n, name, detail in [(1, 'Online test', 'questions · data pack · coding task when the role needs it'),
                              (2, 'Workplace simulation', 'job scenarios, probed by the AI assessor'),
-                             (3, 'Assessor check', 'live check · confirms capability scores and job-skill levels'),
-                             (4, 'Evidence & decision', 'verdict frozen · skill record updated')] %}
+                             (3, 'Manager review', 'levels filled in from the assessment · comments'),
+                             (4, 'Decision & training', 'certified levels · level-up or gap training')] %}
   <li class="{{ 'done' if card.tier and (n < card.tier or c.status == 'decided') else ('current' if n == card.tier else '') }}">
     <b>Tier {{ n }} · {{ name }}</b><small>{{ detail }}</small></li>
   {% endfor %}
 </ol>
 {% set pr = card.proctoring %}
-{% if pr and pr.proctored %}<p class="lc-meta">Proctored · <span class="sig {{ 'tone-bad' if pr.risk == 'high' else ('tone-warn' if pr.risk == 'medium' else 'tone-good') }}">{{ pr.risk }} integrity risk</span> · {{ pr.strikes }} of {{ pr.max_strikes }} strikes{% if d.integrity_override %} · overridden by the assessor: “{{ d.integrity_override }}”{% endif %}</p>{% endif %}
-
+{% if not is_subject %}
+{% if pr and pr.proctored %}<p class="lc-meta">Proctored · <span class="sig {{ 'tone-bad' if pr.risk == 'high' else ('tone-warn' if pr.risk == 'medium' else 'tone-good') }}">{{ pr.risk }} integrity risk</span> · {{ pr.strikes }} of {{ pr.max_strikes }} strikes{% if d.integrity_override %} · overridden by the reviewer: “{{ d.integrity_override }}”{% endif %}</p>{% endif %}
 <div class="verdict-banner {{ 'ready' if d.ready else ('blocked' if d.blocking or d.gate_passed is false else 'pending') }}" role="status">
-  <strong>{{ card.verdict }}</strong>
+  <strong>{{ card.verdict if c.status == 'decided' else 'In progress: ' ~ ({'tier1': 'Tier 1 online test', 'tier2': 'Tier 2 workplace simulation', 'confirming': 'waiting for the manager review'}[c.status] if c.status in ('tier1', 'tier2', 'confirming') else c.status) }}</strong>
   <small>Rule: every DEEP skill 3+ · no AI INTERVIEW / AUTOMATED skill at 1 · C3 gate passed.</small>
 </div>
+{% endif %}
+
+{# The person being assessed sees no scores or progress verdicts; only the next step, then the outcome. #}
+{% if is_subject and c.status == 'confirming' %}
+<div class="flash ok" role="status">Your assessment is complete and with {{ c.assessor_name or 'your manager' }} for review. You'll be notified of the outcome and any training.</div>
+{% elif is_subject and c.status == 'decided' %}
+<section class="lc-section lc-card"><div class="lc-card-head"><div><h2>Outcome</h2><p>{{ card.verdict }}{% if d.notes %} · “{{ d.notes }}”{% endif %}</p></div></div>
+  {% set certified = (d.recorded or [])|selectattr('basis', 'equalto', 'certified')|list %}
+  {% if certified %}<p><b>Skill levels certified:</b> {% for r in certified %}{{ r.skill }} L{{ r.level }}{{ ', ' if not loop.last }}{% endfor %}. They show as validated on <a class="text-link" href="/employee/skills">My Skills &amp; Capabilities</a>.</p>{% endif %}
+  {% if d.training %}<p><b>Training booked for you:</b></p><ul class="next-steps">{% for t in d.training %}<li><span>{{ t.title }}</span><small>{{ t.date }}</small></li>{% endfor %}</ul>{% endif %}
+</section>
+{% endif %}
 
 {% if is_subject and c.status == 'tier2' %}
 <section class="lc-section lc-card"><div class="lc-card-head"><div><h2>Tier 2 · workplace simulation</h2><p>Realistic situations from your own work. The AI assessor asks follow-up questions after each response. Proctored like Tier 1; each scenario is time bound.</p></div>
@@ -36,6 +48,7 @@
 </section>
 {% endif %}
 
+{% if not is_subject %}
 <section class="lc-section lc-card">
   <div class="lc-card-head"><div><h2>Scorecard · target {{ d.band_id }}</h2><p>Hard = the lower of H1 and H2; soft = S1. Red blocks readiness, amber is 2, green is 3+, blue is 5 (next-band evidence, not a promotion on its own).</p></div></div>
   <div class="table-wrap"><table class="cap-scorecard"><thead><tr><th>Competency</th><th>Depth</th><th>Expected</th><th>Hard</th><th>Soft</th><th>Skills</th></tr></thead><tbody>
@@ -59,10 +72,10 @@
 {% if card.job_skills %}
 <section class="lc-section lc-card">
   <div class="lc-card-head"><div><h2>Job skills{% if card.role.role_name %} · {{ card.role.role_name }}{% endif %}</h2>
-    <p>Gauged in the same assessment (Tier 1 Part A), each in its capability; the assessor confirms the level in Tier 3 and the decision writes it to the skill record.</p></div></div>
+    <p>Gauged in the same assessment (the questions and the workplace simulation), each in its capability; the manager confirms the level in the review and the decision writes it to the skill record.</p></div></div>
   <div class="table-wrap"><table><thead><tr><th>Skill</th><th>Capability</th><th>Part A</th><th>Tested</th><th>Level</th></tr></thead><tbody>
   {% for s in card.job_skills %}<tr><td><b>{{ s.skill }}</b></td><td>{{ s.comp_id|cap_label if s.comp_id else '—' }}</td>
-    <td>{{ s.correct }}/{{ s.total }}{% if not is_subject %} · {{ s.pct|round|int }}%{% endif %}</td><td>L{{ s.tested_level }}</td>
+    <td>{{ s.correct }}/{{ s.total }} · {{ s.pct|round|int }}%</td><td>L{{ s.tested_level }}</td>
     <td>L{{ s.level }}{% if s.confirmed %} <span class="badge success">confirmed</span>{% else %} <small>proposed</small>{% endif %}</td></tr>{% endfor %}
   </tbody></table></div>
 </section>
@@ -75,6 +88,7 @@
 {% endif %}
 
 {% if d.next_band_evidence %}<div class="flash ok">Next-band evidence logged (DEEP skills scored 5): {% for comp, code in d.next_band_evidence %}{{ comp }} {{ code }}{{ ', ' if not loop.last }}{% endfor %}.</div>{% endif %}
+{% endif %}
 
 {% if current_user.role in ('manager', 'leader', 'hr') and not is_subject and not is_assessor and c.status in ('confirming', 'decided') %}
 <section class="lc-section lc-card"><div class="lc-card-head"><div><h2>Second scorer</h2><p>About 15% of confirmed DEEP / AI INTERVIEW competencies are selected (deterministically) for a second, independent score. It feeds assessor agreement only.</p></div></div>

@@ -32,12 +32,12 @@
 {% if assessment %}{% set ac = assessment.cycle %}
 <section class="neo-card employee-assessment">
   <div class="card-label-row"><span>SKILLS &amp; CAPABILITY ASSESSMENT · {{ ac.current_band }} → {{ ac.target_band }}</span>
-    <span class="{{ 'employee-ready' if ac.status in ('tier1', 'tier2') else 'status-dot' }}">{{ 'Ready' if ac.status in ('tier1', 'tier2') else ('● With your assessor' if ac.status == 'confirming' else '● Decided') }}</span></div>
+    <span class="{{ 'employee-ready' if ac.status in ('tier1', 'tier2') else 'status-dot' }}">{{ 'Ready' if ac.status in ('tier1', 'tier2') else ('● With your manager' if ac.status == 'confirming' else '● Decided') }}</span></div>
   <div class="employee-assessment-icon">{{ icon("clipboard") }}</div>
-  <h2>{{ {1: 'Tier 1 · online test', 2: 'Tier 2 · workplace simulation', 3: 'Tier 3 · assessor check', 4: 'Result'}[assessment.tier] }}</h2>
+  <h2>{{ {1: 'Tier 1 · online test', 2: 'Tier 2 · workplace simulation', 3: 'With your manager for review', 4: 'Outcome'}[assessment.tier] }}</h2>
   <p>{% if ac.status == 'tier1' %}Timed questions, one per screen, then a data pack. Proctored: full screen, one display, no copy or paste.
      {% elif ac.status == 'tier2' %}Realistic situations from your own work; the AI assessor asks follow-up questions. Proctored like Tier 1.
-     {% elif ac.status == 'confirming' %}Your assessor is checking your scores and job-skill levels.
+     {% elif ac.status == 'confirming' %}Complete. It is with your manager for review; you'll be notified of the outcome and any training.
      {% else %}{{ assessment.verdict }}{% endif %}</p>
   <a class="button employee-dashboard-action" href="{{ '/cap/cycles/' ~ ac.cap_cycle_id ~ {'tier1': '/tier1', 'tier2': '/simulation'}.get(ac.status, '') }}">{{ {'tier1': 'Start Tier 1', 'tier2': 'Start the simulation'}.get(ac.status, 'Open') }} <span>↗</span></a>
 </section>

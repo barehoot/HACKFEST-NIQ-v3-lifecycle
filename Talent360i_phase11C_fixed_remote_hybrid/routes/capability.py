@@ -57,7 +57,7 @@ def cap_my(request: Request, user: dict = Depends(auth.require_user)):
 def _verdict(cycle: dict) -> str:
     if cycle["status"] == "decided" and cycle.get("verdict_json"):
         return capability.verdict_text(json.loads(cycle["verdict_json"]))
-    return {"tier1": "Tier 1 test to sit", "tier2": "Tier 2 interview", "confirming": "With the assessor",
+    return {"tier1": "Tier 1 test to sit", "tier2": "Tier 2 workplace simulation", "confirming": "With the manager for review",
             "cancelled": "Cancelled"}.get(cycle["status"], cycle["status"])
 
 
@@ -372,10 +372,50 @@ def confirm_page(request: Request, cycle_id: str, user: dict, status_code: int =
 
 @router.get("/cap/cycles/{cycle_id}/confirm")
 def cap_confirm(request: Request, cycle_id: str, user: dict = Depends(auth.require_user)):
+    # The manager's review page replaced the separate confirm step.
+    cycle_id = security.clean_form_text(cycle_id, 40)
     try:
-        return confirm_page(request, cycle_id, user)
+        _guard(lambda: capability.confirm_view(cycle_id, user))
     except CapabilityError as exc:
         raise HTTPException(_error_status(exc), str(exc)) from None
+    return RedirectResponse(f"/cap/cycles/{cycle_id}/review", status_code=303)
+
+
+def review_page(request: Request, cycle_id: str, user: dict, status_code: int = 200, error: str | None = None):
+    view = _guard(lambda: capability.review_view(security.clean_form_text(cycle_id, 40), user))
+    return render(request, "capability/review.html", status_code=status_code, view=view, error=error,
+                  notice=pop_flash(request),
+                  verdict=capability.verdict_text(view["verdict"]) if view["verdict"] else None)
+
+
+@router.get("/cap/cycles/{cycle_id}/review")
+def cap_review(request: Request, cycle_id: str, user: dict = Depends(auth.require_user)):
+    try:
+        return review_page(request, cycle_id, user)
+    except CapabilityError as exc:
+        raise HTTPException(_error_status(exc), str(exc)) from None
+
+
+@router.post("/cap/cycles/{cycle_id}/review")
+async def cap_review_post(request: Request, cycle_id: str, user: dict = Depends(auth.require_user)):
+    form = await request.form()
+    security.validate_csrf(request, form.get("csrf_token", ""))
+    cycle_id = security.clean_form_text(cycle_id, 40)
+    certify = [security.clean_form_text(c, 200) for c in form.getlist("certify")[:40]]
+    try:
+        result = _guard(lambda: capability.review_decide(cycle_id, dict(form), certify, user))
+    except CapabilityError as exc:
+        return review_page(request, cycle_id, user, status_code=_error_status(exc), error=str(exc))
+    person = (store.get_cycle(cycle_id) or {}).get("person_name") or "the employee"
+    certified = sum(1 for r in result["recorded"] if r["basis"] == "certified")
+    gaps = sum(1 for r in result["recorded"] if r["basis"] == "gap")
+    msg = {"approved": f"Approved {person}: {certified} skill level(s) certified" + (f", {gaps} gap(s) recorded" if gaps else ""),
+           "rejected": f"Reviewed {person}: {gaps} confirmed gap(s) recorded",
+           "sent_back": f"Sent {person}'s assessment back for a retake"}[result["decision"]]
+    if result["training"]:
+        msg += f"; {len(result['training'])} training session(s) from the catalogue booked on their calendar"
+    flash(request, msg + ".")
+    return RedirectResponse("/manager/validations" if user["role"] == "manager" else f"/cap/cycles/{cycle_id}", status_code=303)
 
 
 @router.post("/cap/cycles/{cycle_id}/confirm")

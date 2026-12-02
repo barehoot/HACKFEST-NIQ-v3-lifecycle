@@ -555,7 +555,23 @@ def manager_validations(request: Request, user: dict = Depends(auth.require_role
     cycles = api_client.get_manager_cycle_queue(user["id"])
     outcomes = {c["cycle_id"]: progression.assessment_outcome(db.get_cycle(c["cycle_id"])) for c in cycles}
     scope = None if user["role"] == "admin" else user["id"]
-    return render(request, "manager/validations.html", cycles=cycles, outcomes=outcomes,
+    # Skills & capability assessments: the ones waiting for this reviewer, the team's in progress, recent decisions.
+    try:
+        cap = [c for c in capability_store.list_cycles(limit=500) if c["status"] != "cancelled"
+               and (user["role"] == "admin" or c.get("assessor_id") == user["id"] or c.get("manager_id") == user["id"])]
+    except sqlite3.Error:
+        cap = []
+    cap_reviews = []
+    for c in cap:
+        if c["status"] == "confirming":
+            try:
+                cap_reviews.append({"cycle": c, "rec": capability_service.review_view(c["cap_cycle_id"], user)["recommendation"]
+                                    if c.get("assessor_id") == user["id"] else None})
+            except (capability_store.CapabilityError, PermissionError):
+                cap_reviews.append({"cycle": c, "rec": None})
+    return render(request, "manager/validations.html", cycles=cycles, outcomes=outcomes, cap_reviews=cap_reviews,
+                  cap_in_progress=[c for c in cap if c["status"] in ("tier1", "tier2")],
+                  cap_decided=[c for c in cap if c["status"] == "decided"][:10],
                   pending_evidence={c["cycle_id"] for c in cycles if api_client.evidence_pending(c)},
                   pipeline=api_client.manager_assessment_pipeline(scope) if scope else {"in_progress": [], "decided": []},
                   notice=request.session.pop("flash", None))

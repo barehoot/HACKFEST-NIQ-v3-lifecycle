@@ -650,6 +650,7 @@ class CaseStudyRequest(BaseModel):
     max_questions: int = Field(default=3, ge=1, le=5)
     capabilities: list[CaseStudyCapability] = Field(default_factory=list, max_length=12)
     communication: bool = False
+    inconsistency: bool = False  # plant a figure that doesn't add up in one scenario (C1, when there was no data pack)
 
 
 @app.post("/api/case-studies", dependencies=[Depends(require_api_token)])
@@ -660,8 +661,9 @@ async def case_studies(payload: CaseStudyRequest):
 
     try:
         kwargs = {"max_questions": payload.max_questions}
-        if payload.capabilities or payload.communication:
-            kwargs.update(capabilities=[c.model_dump() for c in payload.capabilities], communication=payload.communication)
+        if payload.capabilities or payload.communication or payload.inconsistency:
+            kwargs.update(capabilities=[c.model_dump() for c in payload.capabilities], communication=payload.communication,
+                          inconsistency=payload.inconsistency)
         result = generate_case_studies_for_assessment(payload.score, blueprint, **kwargs)
     except (RuntimeError, ValueError) as exc:
         return _ai_unavailable(exc, "case-studies")
