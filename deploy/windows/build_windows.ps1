@@ -130,6 +130,13 @@ try {
     & $py start.py --setup
     if ($LASTEXITCODE -ne 0) { throw "start.py --setup failed" }
 } finally { Pop-Location; Remove-Item Env:\PYTHONUTF8 -ErrorAction SilentlyContinue }
+# Named pilot testers (e.g. a leader who reviews the pilot), from build\pilot_users.json: kept out of git
+# with PILOT_CREDENTIALS.txt; passwords are stored in the database as bcrypt hashes only.
+$pilotUsers = Join-Path $Build "pilot_users.json"
+if (Test-Path $pilotUsers) {
+    & $py (Join-Path $Dist "scripts\add_pilot_users.py") (Join-Path $Dist "db\talent360i.sqlite") $pilotUsers
+    if ($LASTEXITCODE -ne 0) { throw "adding the pilot users failed" }
+}
 # The licence clock must start on the pilot laptop, not here: drop any state the setup run created.
 & $py -c "import sqlite3; c = sqlite3.connect(r'$Dist\db\talent360i.sqlite'); c.execute('DROP TABLE IF EXISTS licence_state'); c.commit()"
 Get-ChildItem $Dist -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
