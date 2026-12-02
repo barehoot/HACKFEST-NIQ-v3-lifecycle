@@ -96,6 +96,20 @@ def final_score(rows: list[dict], depth: str) -> tuple[int | None, str | None]:
     return None, None
 
 
+def proposed_score(rows: list[dict], depth: str) -> tuple[int | None, str | None]:
+    """What the AI filled in, until a person confirms or changes it: the final score if there is one,
+    else the newest AI draft, else the newest Tier 1 (auto) score."""
+    score, source = final_score(rows, depth)
+    if score is not None:
+        return score, source
+    for source in ("ai_draft", "auto"):
+        candidates = [r for r in rows if r["source"] == source and not r.get("superseded_by")]
+        if candidates:
+            newest = max(candidates, key=lambda r: (r["created_at"], r.get("score_id", "")))
+            return int(newest["score"]), "ai" if source == "ai_draft" else "auto"
+    return None, None
+
+
 def judge(depth: str, score: int | None) -> tuple[bool, str]:
     if score is None:
         return False, "not yet scored"
@@ -136,7 +150,9 @@ def _comp_order(framework_id: str) -> dict[str, int]:
     return {c["comp_id"]: c["sort_order"] for c in store.competencies(framework_id)}
 
 
-def band_readiness(cap_cycle_id: str) -> Readiness:
+def band_readiness(cap_cycle_id: str, *, proposed: bool = False) -> Readiness:
+    """proposed=True: the picture with the AI's filled-in scores standing wherever no person has scored
+    yet (shown before the review; the frozen decision always uses confirmed scores)."""
     cycle = store.get_cycle(cap_cycle_id)
     if not cycle:
         raise CapabilityError("CAP_UNKNOWN", "Unknown capability cycle.", 404)
@@ -154,7 +170,8 @@ def band_readiness(cap_cycle_id: str) -> Readiness:
         if not exp or exp["depth"] == "GATE":
             continue
         for skill in comp["skills"]:
-            score, source = final_score(by_skill.get((comp["comp_id"], skill["skill_code"]), []), exp["depth"])
+            score, source = (proposed_score if proposed else final_score)(
+                by_skill.get((comp["comp_id"], skill["skill_code"]), []), exp["depth"])
             passed, reason = judge(exp["depth"], score)
             results.append(SkillResult(comp["comp_id"], skill["skill_code"], skill["kind"], exp["depth"], exp["expected_level"],
                                        score, source, passed, reason, skill["name"]))
@@ -200,7 +217,7 @@ def verdict_text(r: Readiness | dict) -> str:
         more = f" (+{len(blocking) - 1} more)" if len(blocking) > 1 else ""
         return f"Not yet: {first['comp_id']} {kind} = {first['score']} ({rule}){more}"
     if data["missing"]:
-        return f"In progress: {len(data['missing'])} skill score(s) still to confirm"
+        return f"In progress: {len(data['missing'])} skill score(s) still to come"
     return "In progress: the C3 gate is not decided yet"
 
 
@@ -1228,6 +1245,24 @@ def simulation_submit(cycle_id: str, user: dict, *, end_reason: str | None = Non
             for comp in case.get("capabilities") or []]
     with ThreadPoolExecutor(max_workers=4) as pool:
         drafted = list(pool.map(lambda job: (job[2]["comp_id"], _draft_from_scenario(cycle, *job)), jobs))
+    # The AI fills everything: any competency still without a score (not carried by a scenario, or its draft
+    # failed) is drafted from the whole simulation. The manager changes whatever they see differently.
+    fw = store.require_framework(cycle["framework_id"])
+    expect = store.expectations(fw["framework_id"], cycle["target_band"])
+    have = {(r["comp_id"], r["skill_code"]) for r in store.scores(cycle_id)}
+    missing = [cid for cid, e in sorted(expect.items(), key=lambda kv: int(kv[0][1:]))
+               if e["depth"] != "GATE" and any((cid, code) not in have for code in SKILL_CODES)]
+    if missing and transcripts:
+        whole = {"scenario": "", "question_text": "A workplace simulation with several situations from the person's own work."}
+        turns = []
+        for case in cases[:3]:
+            said = " ".join(t["text"] for t in transcripts.get(case["question_id"]) or [] if t["role"] == "candidate")
+            if said:
+                turns += [{"role": "agent", "text": f"{case.get('scenario_title', '')}: {case['question_text']}"[:3000]},
+                          {"role": "candidate", "text": said[:3000]}]
+        if turns:
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                drafted += list(pool.map(lambda cid: (cid, _draft_from_scenario(cycle, whole, turns, {"comp_id": cid})), missing))
     tier2["drafts"] = dict(drafted)
     # Job skills: the simulation's evidence joins Part A, as in the skill assessment.
     verdicts = {r["skill"]: r.get("verdict") for r in (evidence or {}).get("evidence_results") or []}
@@ -1833,7 +1868,8 @@ def scorecard(cycle_id: str, user: dict) -> dict:
         data = json.loads(cycle["verdict_json"])
         frozen = True
     else:
-        data = band_readiness(cycle_id).to_dict()
+        # Before the decision: the AI's filled-in scores stand wherever no person has scored yet.
+        data = band_readiness(cycle_id, proposed=True).to_dict()
         frozen = False
     by_comp: dict[str, list] = {}
     for s in data["skills"]:

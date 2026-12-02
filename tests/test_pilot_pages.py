@@ -152,6 +152,10 @@ def test_full_capability_cycle_through_the_pages(site):
     assert done.status_code == 303 and store.get_cycle(cycle_id)["status"] == "confirming"
     drafts = {(r["comp_id"], r["skill_code"]) for r in store.scores(cycle_id) if r["source"] == "ai_draft"}
     assert ("C10", "S1") in drafts  # Agent 4 drafted the competencies from the scenario that carried them
+    # The AI has filled every capability score (the manager can change any of them in the review).
+    staff = mgr.get(f"/cap/cycles/{cycle_id}").text
+    assert "AI-proposed" in staff and "(AI)" in staff and "awaiting the simulation" not in staff
+    assert "still to come" not in staff
     skills = {s["skill"]: s for s in _json.loads(store.get_cycle(cycle_id)["tier1_json"])["skills"]}
     assert skills["Skill A"]["verdict"] == "strong_evidence" and skills["Skill A"]["demonstrated"]
 

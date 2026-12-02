@@ -24,8 +24,8 @@
 {% if not is_subject %}
 {% if pr and pr.proctored %}<p class="lc-meta">Proctored · <span class="sig {{ 'tone-bad' if pr.risk == 'high' else ('tone-warn' if pr.risk == 'medium' else 'tone-good') }}">{{ pr.risk }} integrity risk</span> · {{ pr.strikes }} of {{ pr.max_strikes }} strikes{% if d.integrity_override %} · overridden by the reviewer: “{{ d.integrity_override }}”{% endif %}</p>{% endif %}
 <div class="verdict-banner {{ 'ready' if d.ready else ('blocked' if d.blocking or d.gate_passed is false else 'pending') }}" role="status">
-  <strong>{{ card.verdict if c.status == 'decided' else 'In progress: ' ~ ({'tier1': 'Tier 1 online test', 'tier2': 'Tier 2 workplace simulation', 'confirming': 'waiting for the manager review'}[c.status] if c.status in ('tier1', 'tier2', 'confirming') else c.status) }}</strong>
-  <small>Rule: every DEEP skill 3+ · no AI INTERVIEW / AUTOMATED skill at 1 · C3 gate passed.</small>
+  <strong>{% if c.status == 'decided' %}{{ card.verdict }}{% else %}AI-proposed: {{ card.verdict }}{% endif %}</strong>
+  <small>{% if c.status != 'decided' %}{{ {'tier1': 'Tier 1 online test in progress', 'tier2': 'Tier 2 workplace simulation in progress', 'confirming': 'Waiting for the manager review'}.get(c.status, c.status) }}. The AI fills every score as the evidence comes in; the manager changes any of them in the review. {% endif %}Rule: every DEEP skill 3+ · no AI INTERVIEW / AUTOMATED skill at 1 · C3 gate passed.</small>
 </div>
 {% endif %}
 
@@ -60,7 +60,7 @@
     {% for v in (r.hard, r.soft) %}
     <td>{% if v is none %}<span class="score-cell none">—</span>{% else %}<span class="score-cell s{{ v }} {{ 'fail' if (r.depth == 'DEEP' and v < 3) or (r.depth != 'DEEP' and v == 1) else '' }}">{{ v }}</span>{% endif %}</td>
     {% endfor %}
-    <td><small>{% for s in r.skills %}{{ s.skill_code }} {{ s.score if s.score is not none else '·' }}{% if s.source %} ({{ s.source }}){% endif %}{% if s.reason %} – {{ s.reason }}{% endif %}{{ '; ' if not loop.last }}{% endfor %}</small></td>
+    <td><small>{% for s in r.skills %}{{ s.skill_code }} {{ s.score if s.score is not none else '·' }}{% if s.source %} ({{ {'ai': 'AI', 'auto': 'Tier 1', 'assessor': 'manager'}.get(s.source, s.source) }}){% elif not card.frozen %} (awaiting the simulation){% endif %}{% if s.reason and s.score is not none %} – {{ s.reason }}{% endif %}{{ '; ' if not loop.last }}{% endfor %}</small></td>
   </tr>{% endfor %}
   <tr><td><b>C3</b> Responsible AI &amp; Data Stewardship</td><td><span class="depth-chip depth-gate">GATE</span></td><td>{{ 'L' ~ card.c3_expected if card.c3_expected else '' }}</td>
     <td colspan="2">{% if card.gate %}<span class="score-cell {{ 's4' if card.gate.passed else 'fail' }}">{{ 'Pass' if card.gate.passed else 'Fail' }}</span>{% else %}<span class="score-cell none">Not decided</span>{% endif %}</td>
