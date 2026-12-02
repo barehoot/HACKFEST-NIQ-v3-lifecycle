@@ -21,7 +21,7 @@ import hashlib
 import json
 import random
 from dataclasses import asdict, dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 
@@ -620,9 +620,48 @@ def tier1_paper(cycle_id: str, user: dict) -> dict:
             skill_questions.append({"question_id": item["bank_question_id"], "skill": item["skill"],
                                     "comp_id": comp_of_skill.get(item["skill"]), "level": item["target_level"],
                                     "stem": q["question_text"], "options": [q["option_a"], q["option_b"], q["option_c"], q["option_d"]]})
-    return {"cycle": cycle, "questions": questions, "pack_rows": pack["rows"] if pack else [],
+    for q in skill_questions:
+        q["seconds"] = item_seconds("skill", q["level"])
+    for q in questions:
+        q["seconds"] = item_seconds(q["item_type"])
+    for t in tasks:
+        t["seconds"] = task_seconds(t["kind"], t.get("expected_level") or 3)
+    rows = pack["rows"] if pack else []
+    timing = {"questions": sum(q["seconds"] for q in skill_questions + questions),
+              "pack": max(PACK_MIN_SECONDS, PACK_ROW_SECONDS * len(rows)) if rows else 0,
+              "tasks": sum(t["seconds"] for t in tasks)}
+    started = _tier1_started(cycle)
+    return {"cycle": cycle, "questions": questions, "pack_rows": rows,
             "pack_columns": seeded_mod.COLUMNS, "flag_choices": seeded_mod.FLAG_CHOICES, "tasks": tasks,
-            "role": paper.get("role"), "skill_questions": skill_questions}
+            "role": paper.get("role"), "skill_questions": skill_questions, "timing": timing,
+            "elapsed": max(0, int((datetime.now(timezone.utc) - started).total_seconds()))}
+
+
+# Time budgets: the test is time bound, by how much each item asks of the person.
+SKILL_ITEM_SECONDS = {1: 60, 2: 60, 3: 75, 4: 90, 5: 120}
+CAP_ITEM_SECONDS = {"mcq": 75, "sjt": 120, "policy": 60}
+PACK_ROW_SECONDS, PACK_MIN_SECONDS = 20, 240
+TASK_MINUTES = {"communication": ((2, 10), (4, 15), (7, 20)), "coding": ((2, 12), (4, 20), (7, 25))}
+TIME_GRACE_SECONDS = 120
+
+
+def item_seconds(item_type: str, level: int | None = None) -> int:
+    if item_type == "skill":
+        return SKILL_ITEM_SECONDS.get(max(1, min(5, int(level or 3))), 75)
+    return CAP_ITEM_SECONDS.get(item_type, 75)
+
+
+def task_seconds(kind: str, level: int) -> int:
+    return 60 * next(minutes for top, minutes in TASK_MINUTES.get(kind, TASK_MINUTES["communication"]) if level <= top)
+
+
+def _tier1_started(cycle: dict) -> datetime:
+    """When the person first opened Tier 1 (stored once), so a reload doesn't restart the clock."""
+    tier1 = json.loads(cycle.get("tier1_json") or "{}") or {}
+    if not tier1.get("started_at"):
+        tier1["started_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        store.update_cycle(cycle["cap_cycle_id"], tier1_json=json.dumps(tier1))
+    return datetime.fromisoformat(tier1["started_at"])
 
 
 def _item_credit(item: dict, answer: str | None) -> float:
@@ -715,6 +754,15 @@ def submit_tier1(cycle_id: str, answers: dict[str, str], flags: list[dict], user
                                 for tid, w in work_results.items()}}
     tier1["work"] = work_results
     tier1["skills"] = job_skills
+    if tier1.get("started_at"):  # time used against the budget (the page ends each part when its time runs out)
+        used = int((datetime.now(timezone.utc) - datetime.fromisoformat(tier1["started_at"])).total_seconds())
+        rows = len((store.get_pack(paper["pack_id"]) or {}).get("rows") or []) if paper.get("pack_id") else 0
+        budget = (sum(item_seconds("skill", i["target_level"]) for i in paper.get("skill_items") or [])
+                  + sum(item_seconds((items.get(q) or {}).get("item_type", "mcq")) for q in paper.get("items", []))
+                  + (max(PACK_MIN_SECONDS, PACK_ROW_SECONDS * rows) if rows else 0)
+                  + sum(task_seconds(t["kind"], t.get("expected_level") or 3) for t in paper.get("tasks") or []))
+        tier1["result"]["time"] = {"used_seconds": used, "budget_seconds": budget,
+                                   "late_seconds": max(0, used - budget - TIME_GRACE_SECONDS)}
     if not store.update_cycle(cycle_id, expect_status="tier1", status="tier2", tier1_json=json.dumps(tier1)):
         raise CapabilityError("CAP_TIER1_TWICE", "Your answers were already submitted.", 409)
     governance.record_audit(user["id"], user["role"], "cap_tier1_submitted", f"/cap/cycles/{cycle_id}/tier1",
@@ -786,8 +834,16 @@ def interview_view(cycle_id: str, comp_id: str, user: dict) -> dict:
         notice = _agent_turn(cycle, comp_id, iv)
         iv = store.get_interview(cycle_id, comp_id)
     payload = _interview_payload(cycle, comp_id)
+    budget = interview_seconds(payload["band"]["expected_level"])
+    opened = next((t.get("at") for t in iv["transcript"] if t.get("at")), None)
+    used = int((datetime.now(timezone.utc) - datetime.fromisoformat(opened)).total_seconds()) if opened else 0
     return {"cycle": cycle, "interview": iv, "comp": payload["comp"], "band": payload["band"], "notice": notice,
-            "targets": interview_targets(cycle)}
+            "targets": interview_targets(cycle), "budget": budget, "seconds_left": max(0, budget - used)}
+
+
+def interview_seconds(expected_level: int) -> int:
+    """Time for one competency's interview: more for a higher expected level (6 + level minutes, max 12)."""
+    return 60 * min(12, 6 + int(expected_level or 3))
 
 
 def _agent_turn(cycle: dict, comp_id: str, iv: dict) -> str | None:
@@ -812,7 +868,27 @@ def _agent_turn(cycle: dict, comp_id: str, iv: dict) -> str | None:
     return None
 
 
-def interview_answer(cycle_id: str, comp_id: str, answer: str, user: dict, *, finish: bool = False) -> str | None:
+def interview_answer(cycle_id: str, comp_id: str, answer: str, user: dict, *, finish: bool = False,
+                     timed_out: bool = False) -> str | None:
+    """timed_out: the competency's time ran out; whatever was typed is kept and the interview closes
+    (with no answer at all, the assessor scores it directly)."""
+    if timed_out:
+        cycle = _cycle(cycle_id)
+        if user["id"] != cycle["user_id"]:
+            raise PermissionError("Access restricted")
+        iv = store.get_interview(cycle_id, comp_id)
+        if cycle["status"] != "tier2" or not iv or iv["status"] != "open":
+            raise CapabilityError("CAP_STATUS", "This interview is already closed.", 409)
+        text = " ".join(str(answer or "").split())[:3000]
+        if text:
+            iv["transcript"].append({"role": "candidate", "text": text, "at": store.now()})
+            store.save_interview(cycle_id, comp_id, transcript=iv["transcript"])
+        if any(t["role"] == "candidate" for t in iv["transcript"]):
+            _close_interview(cycle, comp_id)
+        else:
+            store.save_interview(cycle_id, comp_id, status="failed")
+            _advance_if_interviews_done(cycle_id)
+        return "Time is up for this competency; it is closed and goes to your assessor."
     cycle = _cycle(cycle_id)
     if user["id"] != cycle["user_id"]:
         raise PermissionError("Access restricted")
@@ -855,6 +931,20 @@ def verify_draft(draft: dict, transcript: list[dict], expected_level: int) -> li
         if level != band_level:
             failures.append(f"{code}: anchor_level must be {band_level} for a score of {score}")
     return failures
+
+
+def exit_stage(cycle_id: str, user: dict) -> str:
+    """The person chose Exit inside a proctored stage: the open interviews close on what was said so far
+    (Tier 1 exits by submitting its form). Recorded on the proctoring timeline."""
+    from services import integrity
+
+    cycle = _cycle(cycle_id)
+    if user["id"] != cycle["user_id"]:
+        raise PermissionError("Access restricted")
+    if cycle["status"] == "tier2":
+        integrity.record({**cycle, "cycle_id": cycle_id}, "interview", [{"kind": "exited"}])
+        return end_for_integrity(cycle_id, "interview", user)
+    return f"/cap/cycles/{cycle_id}"
 
 
 def end_for_integrity(cycle_id: str, stage: str, user: dict) -> str:

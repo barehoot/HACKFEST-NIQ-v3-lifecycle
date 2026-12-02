@@ -200,7 +200,8 @@ async def cap_tier1_submit(request: Request, cycle_id: str, user: dict = Depends
         flash(request, str(exc))
         return RedirectResponse(f"/cap/cycles/{security.clean_form_text(cycle_id, 40)}", status_code=303)
     flash(request, LIMIT_FLASH if integrity.locked(security.clean_form_text(cycle_id, 40)) else
-          "Tier 1 is submitted. Next: Tier 2, the interview, one competency at a time.")
+          "You exited Tier 1; your answers were submitted as they stood. Next: Tier 2, the interview."
+          if form.get("exit") else "Tier 1 is submitted. Next: Tier 2, the interview, one competency at a time.")
     return RedirectResponse(f"/cap/cycles/{security.clean_form_text(cycle_id, 40)}", status_code=303)
 
 
@@ -221,6 +222,18 @@ def cap_interview(request: Request, cycle_id: str, comp_id: str, user: dict = De
         return RedirectResponse(f"/cap/cycles/{cycle_id}", status_code=303)
     return render(request, "capability/interview.html", view=view, notice=view["notice"] or pop_flash(request),
                   proctoring=integrity.client_view(cycle_id, "interview"))
+
+
+@router.post("/cap/cycles/{cycle_id}/exit")
+def cap_exit(request: Request, cycle_id: str, csrf_token: Annotated[str, Form()] = "", user: dict = Depends(auth.require_user)):
+    """Exit from inside the proctored interview (offered on every warning and pause screen)."""
+    security.validate_csrf(request, csrf_token)
+    try:
+        target = _guard(lambda: capability.exit_stage(security.clean_form_text(cycle_id, 40), user))
+    except CapabilityError as exc:
+        raise HTTPException(_error_status(exc), str(exc)) from None
+    flash(request, "You exited the interview. What you answered was kept and goes to your assessor.")
+    return RedirectResponse(target, status_code=303)
 
 
 @router.post("/cap/integrity/{cycle_id}")
@@ -258,13 +271,13 @@ async def cap_integrity_events(request: Request, cycle_id: str, user: dict = Dep
 
 @router.post("/cap/cycles/{cycle_id}/interview/{comp_id}")
 def cap_interview_post(request: Request, cycle_id: str, comp_id: str, answer: Annotated[str, Form()] = "",
-                       finish: Annotated[str, Form()] = "", csrf_token: Annotated[str, Form()] = "",
-                       user: dict = Depends(auth.require_user)):
+                       finish: Annotated[str, Form()] = "", timed_out: Annotated[str, Form()] = "",
+                       csrf_token: Annotated[str, Form()] = "", user: dict = Depends(auth.require_user)):
     security.validate_csrf(request, csrf_token)
     cycle_id, comp_id = security.clean_form_text(cycle_id, 40), security.clean_form_text(comp_id, 4)
     try:
         notice = _guard(lambda: capability.interview_answer(cycle_id, comp_id, security.clean_multiline_text(answer, 3000), user,
-                                                            finish=bool(finish)))
+                                                            finish=bool(finish), timed_out=bool(timed_out)))
     except CapabilityError as exc:
         flash(request, str(exc))
         return RedirectResponse(f"/cap/cycles/{cycle_id}/interview/{comp_id}", status_code=303)

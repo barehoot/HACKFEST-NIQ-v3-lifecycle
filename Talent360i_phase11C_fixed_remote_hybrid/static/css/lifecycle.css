@@ -745,6 +745,21 @@ table.compact td, table.compact th { padding: 6px 8px; }
 .lc-card > .pillar-h:first-child { margin-top: 0; }
 .pillar-no { display: inline-grid; place-items: center; min-width: 26px; height: 20px; border-radius: 5px; font-size: 11px; font-weight: 800;
   background: var(--pillar-soft, #eef2f7); color: var(--pillar, #475569); }
+/* Tier 1: parts in order, one question per screen, a clock per part. */
+.phase-steps { list-style: none; margin: 10px 0 14px; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.phase-steps li { flex: 1 1 160px; border: 1px solid var(--lc-line, #e2e8f0); border-bottom: 3px solid #cbd5e1; border-radius: 10px; padding: 8px 11px; background: #fff; }
+.phase-steps li b { display: block; font-size: 12.5px; }
+.phase-steps li small { color: var(--lc-muted, #64748b); font-size: 11px; }
+.phase-steps li.current { border-bottom-color: #2563eb; background: #f5f9ff; }
+.phase-steps li.done { border-bottom-color: #16a34a; opacity: .75; }
+.t1-notice { margin-bottom: 12px; border-left: 3px solid #d97706; }
+.timer.warn b { color: #b91c1c; }
+.question-nav .nav-group { margin: 12px 0 6px; font-size: 11px; font-weight: 700; letter-spacing: .3px; color: var(--lc-muted, #64748b); text-transform: uppercase; }
+.question-number.gate { box-shadow: inset 0 -3px 0 #dc2626; }
+.nav-key .key.gate { background: #fff; box-shadow: inset 0 -3px 0 #dc2626; }
+.question-meta .q-time { margin-left: auto; color: var(--lc-muted, #64748b); font-size: 11px; }
+.task-panel .work-prompt { white-space: pre-wrap; }
+.t1-phase .seeded-pack select { min-width: 150px; }
 /* The one assessment's four tiers. */
 .tier-steps { list-style: none; margin: 12px 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
 .tier-steps li { border: 1px solid var(--lc-line, #e2e8f0); border-top: 3px solid #cbd5e1; border-radius: 10px; padding: 9px 11px; background: #fff; }

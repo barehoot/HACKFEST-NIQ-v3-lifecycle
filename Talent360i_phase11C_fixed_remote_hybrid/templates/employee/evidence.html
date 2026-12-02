@@ -43,7 +43,7 @@
 {% endif %}
 {% endmacro %}
 {% block content %}
-{% if sim and proctoring %}{{ proctor(cycle.cycle_id, 'simulation', proctoring) }}{% endif %}
+{% if sim and proctoring %}{{ proctor(cycle.cycle_id, 'simulation', proctoring, exit_url='/employee/evidence/' ~ cycle.cycle_id ~ '/exit') }}{% endif %}
 <div id="proctor-content">
 <div class="page-heading"><div><p class="eyebrow">A4 EVIDENCE · WORKPLACE SIMULATION</p><h1>Workplace simulation</h1><p>Work through each scenario as you would on the job. After each response the AI assessor may ask up to three follow-up questions to understand how you would handle it.</p></div></div>
 <div class="notice-card"><b>How this works:</b> the assessor asks follow-ups to find evidence of the skill, not to trick you — be specific about what you would check, do, say and document. Your responses and the assessor's evaluation go to your manager, who makes the decision. Don't include passwords or sensitive personal data.</div>

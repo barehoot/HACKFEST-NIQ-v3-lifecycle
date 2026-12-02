@@ -2,115 +2,131 @@
 {% from 'partials/proctor.html' import proctor with context %}
 {% block title %}Tier 1 · {{ c.target_band }}{% endblock %}{% block breadcrumb %}Assessment / Tier 1 online test{% endblock %}
 {% block content %}
-{# One assessment for job skills and capabilities. Proctored with the same rules as before: the pledge, full
-   screen, strikes (leaving, exiting full screen, a second display), blocked copy / paste / screenshots. #}
-{% if proctoring %}{{ proctor(c.cap_cycle_id, 'tier1', proctoring, '/cap/integrity/' ~ c.cap_cycle_id) }}{% endif %}
+{# One assessment for job skills and capabilities, proctored like the skill test. The test runs in parts, in
+   order, each time bound: 1 questions (one per screen, any can be revisited from the navigator), 2 the data
+   pack, 3 the work tasks. When a part's time runs out the page moves on; a part can't be reopened. #}
+{% if proctoring %}{{ proctor(c.cap_cycle_id, 'tier1', proctoring, '/cap/integrity/' ~ c.cap_cycle_id, home='/cap/cycles/' ~ c.cap_cycle_id) }}{% endif %}
 <div id="proctor-content">
-{% set total = paper.skill_questions|length + paper.questions|length %}
-<div class="page-heading"><div><p class="eyebrow">{{ c.cap_cycle_id }} · TIER 1 OF 4 · ONLINE TEST · TARGET GRADE {{ c.target_band }}</p><h1>Skills &amp; capability assessment</h1>
-  <p>{% if paper.role %}Your job profile: <b>{{ paper.role.role_name }}</b>. {% endif %}Part A asks about your job skills, each placed in its capability pillar; Part B covers the capability framework and the C3 Responsible-AI gate (pass / fail); Part C is a seeded-error data pack; Part D two work tasks at your grade's expected level. Parts A–C are scored arithmetically, no AI; Agent 4 reviews Part D and your assessor confirms. Submit once.</p></div></div>
+{% set questions = paper.skill_questions + paper.questions %}
+{% set phases = [('questions', 'Questions', questions|length ~ ' questions', paper.timing.questions)]
+   + ([('pack', 'Data pack', paper.pack_rows|length ~ ' rows', paper.timing.pack)] if paper.pack_rows else [])
+   + ([('tasks', 'Work tasks', paper.tasks|length ~ ' tasks', paper.timing.tasks)] if paper.tasks else []) %}
+{% macro mins(seconds) %}{{ (seconds / 60)|round(1)|string|replace('.0', '') }} min{% endmacro %}
 
-<form method="post" action="/cap/cycles/{{ c.cap_cycle_id }}/tier1" class="form-stack cap-tier1" id="assessment-form"
+<div class="assessment-header"><div><p class="eyebrow">{{ c.cap_cycle_id }} · TIER 1 OF 4 · ONLINE TEST · TARGET GRADE {{ c.target_band }}</p>
+  <h1>Skills &amp; capability assessment</h1>
+  <p>{% if paper.role %}{{ paper.role.role_name }} <span>•</span> {% endif %}{{ questions|length }} questions{% if paper.pack_rows %} <span>•</span> data pack{% endif %}{% if paper.tasks %} <span>•</span> {{ paper.tasks|length }} work tasks{% endif %} <span>•</span> {{ mins(paper.timing.questions + paper.timing.pack + paper.timing.tasks) }} in total</p></div>
+  <div class="timer" id="t1-timer-box"><small id="t1-timer-label">TIME LEFT · QUESTIONS</small><b id="t1-timer">--:--</b></div></div>
+
+<ol class="phase-steps" id="t1-phases">
+  {% for key, label, detail, seconds in phases %}
+  <li data-phase-step="{{ key }}"><b>Part {{ loop.index }} · {{ label }}</b><small>{{ detail }} · {{ mins(seconds) }}</small></li>
+  {% endfor %}
+</ol>
+<div class="notice-card t1-notice" id="t1-notice" role="status" hidden></div>
+
+<form method="post" action="/cap/cycles/{{ c.cap_cycle_id }}/tier1" id="assessment-form" data-cycle="{{ c.cap_cycle_id }}"
+      data-elapsed="{{ paper.elapsed }}" data-phases="{{ phases|map('first')|join(',') }}"
       data-busy-label="Submitting your answers and reviewing your work tasks…">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
-  {% if paper.skill_questions %}
-  <section class="lc-section lc-card"><div class="lc-card-head"><div><h2>Part A · your job skills ({{ paper.skill_questions|length }})</h2>
-    <p>SME-approved questions for your job profile. Each skill is shown with the capability it belongs to.</p></div></div>
-    {% for q in paper.skill_questions %}{% set p = (q.comp_id ~ ' x')|pillar_of if q.comp_id else none %}
-    <fieldset class="cap-item">
-      <legend><span class="cap-chip {{ 'pillar-' ~ p.number if p else '' }}">{{ q.comp_id or 'C4' }}</span>
-        <span class="badge">{{ q.skill }} · L{{ q.level }}</span> {{ loop.index }}. {{ q.stem }}</legend>
-      {% for opt in q.options %}{% set key = 'ABCD'[loop.index0] %}
-      <label class="inline-check"><input type="radio" name="s_{{ q.question_id }}" value="{{ key }}"> <b>{{ key }}.</b> {{ opt }}</label>
-      {% endfor %}
-    </fieldset>
-    {% endfor %}
+  {# ---- Part 1: questions, one per screen ---- #}
+  <section class="t1-phase" data-phase="questions" data-seconds="{{ paper.timing.questions }}" data-label="Questions">
+    <div class="assessment-layout">
+      <aside class="question-nav"><p>QUESTION PROGRESS</p>
+        <div class="question-count"><b id="answered-count">0</b> / {{ questions|length }} answered</div>
+        {% if paper.skill_questions %}<p class="nav-group">Job skills</p>
+        <div class="number-grid">{% for q in paper.skill_questions %}<button type="button" class="question-number" data-question="{{ loop.index0 }}">{{ loop.index }}</button>{% endfor %}</div>{% endif %}
+        {% set offset = paper.skill_questions|length %}
+        <p class="nav-group">Capability framework</p>
+        <div class="number-grid">{% for q in paper.questions %}<button type="button" class="question-number {{ 'gate' if q.comp_id == 'C3' else '' }}" data-question="{{ offset + loop.index0 }}" title="{{ q.comp_id }}">{{ offset + loop.index }}</button>{% endfor %}</div>
+        <div class="nav-key"><span><i class="key current"></i> Current</span><span><i class="key complete"></i> Answered</span><span><i class="key gate"></i> C3 gate</span></div>
+      </aside>
+      <article class="card question-card">
+        {% for q in questions %}{% set skill_item = loop.index0 < paper.skill_questions|length %}
+        <div class="question-panel" data-index="{{ loop.index0 }}">
+          <div class="question-meta"><span>QUESTION {{ loop.index }} OF {{ questions|length }}</span>
+            {% if skill_item %}<span>{{ q.skill }}</span><span class="level">L{{ q.level }}</span><span class="badge blue">JOB SKILL · {{ q.comp_id or 'C4' }}</span>
+            {% else %}<span>{{ q.comp_id }}{{ ' · Responsible-AI gate' if q.comp_id == 'C3' else '' }}</span><span class="badge {{ 'danger' if q.comp_id == 'C3' else ('warning' if q.item_type == 'sjt' else 'blue') }}">{{ {'mcq': 'KNOWLEDGE', 'sjt': 'SITUATIONAL JUDGEMENT', 'policy': 'POLICY'}[q.item_type] }}</span>{% endif %}
+            <span class="q-time">~{{ mins(q.seconds) }}</span></div>
+          <h2>{{ q.stem }}</h2>
+          {% if not skill_item and q.item_type == 'sjt' %}<p class="hint">Pick the response you would actually choose.</p>{% endif %}
+          <div class="options">{% for opt in q.options %}{% set key = 'ABCD'[loop.index0] %}
+            <label class="option"><input type="radio" name="{{ 's_' if skill_item else 'q_' }}{{ q.question_id }}" value="{{ key }}"><span class="option-letter">{{ key }}</span><span>{{ opt }}</span></label>{% endfor %}</div>
+        </div>
+        {% endfor %}
+        <div class="assessment-actions"><button type="button" class="button secondary" id="previous-question">← Previous</button>
+          <div><span class="save-note">Answers are kept as you go.</span>
+            <button type="button" class="button" id="next-question">Next →</button>
+            <button type="button" class="button hidden" id="finish-questions">{{ 'Finish questions →' if phases|length > 1 else 'Submit Tier 1' }}</button></div></div>
+      </article>
+    </div>
   </section>
-  {% endif %}
 
-  <section class="lc-section lc-card"><div class="lc-card-head"><div><h2>Part B · capability questions ({{ paper.questions|length }})</h2>
-    <p>For <b>situational</b> items, pick the response you would actually choose. C3 items decide the Responsible-AI gate.</p></div></div>
-    {% for q in paper.questions %}
-    <fieldset class="cap-item">
-      <legend><span class="badge {{ 'danger' if q.comp_id == 'C3' else 'blue' }}">{{ q.comp_id }}{{ ' · gate' if q.comp_id == 'C3' else '' }}</span>
-        <span class="badge">{{ {'mcq': 'Knowledge', 'sjt': 'Situational judgement', 'policy': 'Policy'}[q.item_type] }}</span> {{ loop.index }}. {{ q.stem }}</legend>
-      {% for opt in q.options %}{% set key = 'ABCD'[loop.index0] %}
-      <label class="inline-check"><input type="radio" name="q_{{ q.question_id }}" value="{{ key }}"> <b>{{ key }}.</b> {{ opt }}</label>
-      {% endfor %}
-    </fieldset>
-    {% else %}<div class="lc-empty">No approved items for this grade yet; the assessor scores those skills.</div>{% endfor %}
-  </section>
-
+  {# ---- Part 2: seeded-error data pack ---- #}
   {% if paper.pack_rows %}
-  <section class="lc-section lc-card"><div class="lc-card-head"><div><h2>Part C · seeded-error data pack</h2>
-    <p>A retailer extract for week <b>2026-W47</b>, sold in single units (EA). Some rows contain planted errors. For each row you think is wrong, choose what is wrong with it; leave correct rows as OK. Wrong flags count against you once you pass three.</p></div></div>
-    <div class="table-wrap"><table class="seeded-pack"><thead><tr><th>#</th>{% for col in paper.pack_columns %}<th>{{ col }}</th>{% endfor %}<th>Flag</th></tr></thead><tbody>
-    {% for r in paper.pack_rows %}<tr><td>{{ r.row }}</td>{% for col in paper.pack_columns %}<td>{{ r[col] }}</td>{% endfor %}
-      <td><select name="flag_{{ r.row }}" aria-label="Flag row {{ r.row }}"><option value="">OK</option>{% for col, label in paper.flag_choices %}<option value="{{ col }}">{{ label }}</option>{% endfor %}</select></td></tr>{% endfor %}
-    </tbody></table></div>
+  <section class="t1-phase" data-phase="pack" data-seconds="{{ paper.timing.pack }}" data-label="Data pack" hidden>
+    <article class="card question-card">
+      <div class="question-meta"><span>PART 2 · SEEDED-ERROR DATA PACK</span><span class="badge blue">C1 · DATA &amp; AI OUTPUT VALIDATION</span></div>
+      <p>This seeded-error data pack is a retailer extract for week <b>2026-W47</b>, sold in single units (EA). Some rows contain planted errors. For each row you think is wrong, choose what is wrong with it; leave correct rows as OK. Wrong flags count against you once you pass three.</p>
+      <div class="table-wrap"><table class="seeded-pack"><thead><tr><th>#</th>{% for col in paper.pack_columns %}<th>{{ col }}</th>{% endfor %}<th>Flag</th></tr></thead><tbody>
+      {% for r in paper.pack_rows %}<tr><td>{{ r.row }}</td>{% for col in paper.pack_columns %}<td>{{ r[col] }}</td>{% endfor %}
+        <td><select name="flag_{{ r.row }}" aria-label="Flag row {{ r.row }}"><option value="">OK</option>{% for col, label in paper.flag_choices %}<option value="{{ col }}">{{ label }}</option>{% endfor %}</select></td></tr>{% endfor %}
+      </tbody></table></div>
+      <div class="assessment-actions"><span class="save-note">You can't return to the questions.</span>
+        <button type="button" class="button" data-finish-phase>{{ 'Continue to the work tasks →' if paper.tasks else 'Submit Tier 1' }}</button></div>
+    </article>
   </section>
   {% endif %}
 
+  {# ---- Part 3: work tasks, one per screen ---- #}
   {% if paper.tasks %}
-  <section class="lc-section lc-card"><div class="lc-card-head"><div><h2>Part D · work tasks ({{ paper.tasks|length }})</h2>
-    <p>Assigned automatically for grade {{ c.target_band }}, at the level the capability matrix expects. Agent 4 reviews your work against the level description; your assessor confirms the score. An empty answer scores 1.</p></div></div>
-    {% for t in paper.tasks %}
-    <fieldset class="work-task">
-      <legend><span class="badge blue">{{ t.comp_id }} {{ t.skill_code }}</span>
-        <span class="badge">{{ 'Communication' if t.kind == 'communication' else 'Coding' }} · expected L{{ t.expected_level }}</span> {{ t.title }}</legend>
-      <p class="work-prompt">{{ t.prompt }}</p>
-      {% if t.anchor %}<p class="hint">What L{{ t.expected_level }} looks like: {{ t.anchor }}</p>{% endif %}
-      {% if t.kind == 'coding' %}
-        <label>Language <select name="work_lang_{{ t.task_id }}">{% for lang in t.languages %}<option value="{{ lang }}">{{ {'python': 'Python', 'sql': 'SQL', 'excel': 'Excel formulas'}.get(lang, lang) }}</option>{% endfor %}</select></label>
-        <label>Your code <span class="hint">read by the reviewer, never run</span>
-          <textarea name="work_{{ t.task_id }}" rows="14" maxlength="8000" class="code-input" spellcheck="false">{{ t.starter_code or '' }}</textarea></label>
-      {% else %}
-        <label>Your answer<textarea name="work_{{ t.task_id }}" rows="10" maxlength="8000"></textarea></label>
-      {% endif %}
-    </fieldset>
-    {% endfor %}
+  <section class="t1-phase" data-phase="tasks" data-seconds="{{ paper.timing.tasks }}" data-label="Work tasks" hidden>
+    <div class="assessment-layout">
+      <aside class="question-nav"><p>WORK TASKS</p>
+        <div class="number-grid">{% for t in paper.tasks %}<button type="button" class="question-number task-number" data-task="{{ loop.index0 }}">{{ loop.index }}</button>{% endfor %}</div>
+        <p class="hint">Assigned for grade {{ c.target_band }} at the level the capability matrix expects. Agent 4 reviews your work; your assessor confirms the score. An empty answer scores 1.</p>
+      </aside>
+      <article class="card question-card">
+        {% for t in paper.tasks %}
+        <div class="task-panel" data-task-index="{{ loop.index0 }}" {{ 'hidden' if not loop.first }}>
+          <div class="question-meta"><span>TASK {{ loop.index }} OF {{ paper.tasks|length }}</span><span class="badge blue">{{ t.comp_id }} {{ t.skill_code }}</span>
+            <span class="badge">{{ 'COMMUNICATION' if t.kind == 'communication' else 'CODING' }}</span><span class="level">L{{ t.expected_level }}</span><span class="q-time">~{{ mins(t.seconds) }}</span></div>
+          <h2>{{ t.title }}</h2>
+          <p class="work-prompt">{{ t.prompt }}</p>
+          {% if t.anchor %}<p class="hint">What L{{ t.expected_level }} looks like: {{ t.anchor }}</p>{% endif %}
+          {% if t.kind == 'coding' %}
+            <label>Language <select name="work_lang_{{ t.task_id }}">{% for lang in t.languages %}<option value="{{ lang }}">{{ {'python': 'Python', 'sql': 'SQL', 'excel': 'Excel formulas'}.get(lang, lang) }}</option>{% endfor %}</select></label>
+            <label>Your code <span class="hint">read by the reviewer, never run</span>
+              <textarea name="work_{{ t.task_id }}" rows="16" maxlength="8000" class="code-input" spellcheck="false">{{ t.starter_code or '' }}</textarea></label>
+          {% else %}
+            <label>Your answer<textarea name="work_{{ t.task_id }}" rows="12" maxlength="8000"></textarea></label>
+          {% endif %}
+        </div>
+        {% endfor %}
+        <div class="assessment-actions"><button type="button" class="button secondary" id="previous-task">← Previous task</button>
+          <div><span class="save-note">You can't return to earlier parts.</span>
+            <button type="button" class="button" id="next-task">Next task →</button>
+            <button type="button" class="button hidden" data-finish-phase id="finish-tasks">Submit Tier 1</button></div></div>
+      </article>
+    </div>
   </section>
   {% endif %}
-
-  <div class="assessment-actions"><span class="hint">Answers stay on this page until you submit. Leaving the page is a strike.</span>
-    <button class="button primary" type="button" id="submit-assessment">Submit Tier 1</button></div>
 </form>
 
+{# Moving on to the next part (it can't be reopened), and the final submit (also used by Exit and the strike limit). #}
+<div class="modal-backdrop hidden" id="phase-modal" role="dialog" aria-modal="true" aria-labelledby="phase-title"><div class="modal">
+  <span class="modal-icon">→</span><h2 id="phase-title">Move on?</h2><p id="phase-text"></p>
+  <div class="modal-actions"><button class="button secondary" type="button" data-close-modal>Stay here</button>
+    <button class="button" type="button" id="phase-confirm">Continue</button></div></div></div>
 <div class="modal-backdrop hidden" id="submit-modal" role="dialog" aria-modal="true" aria-labelledby="submit-title"><div class="modal">
   <span class="modal-icon">✓</span><h2 id="submit-title">Submit Tier 1?</h2>
-  <p>You answered <b id="modal-answered">0</b> of {{ total }} questions. You can submit only once.</p>
+  <p>You answered <b id="modal-answered">0</b> of {{ questions|length }} questions. You can submit only once.</p>
   <div class="modal-actions"><button class="button secondary" type="button" data-close-modal>Keep working</button>
     <button class="button" type="button" id="confirm-submit">Submit now</button></div></div></div>
 </div>
 {% endblock %}
 {% block page_scripts %}
-<script>
-(function () {
-  var form = document.getElementById('assessment-form');
-  var modal = document.getElementById('submit-modal');
-  // Tab inserts four spaces in the code boxes instead of leaving the field.
-  document.querySelectorAll('textarea.code-input').forEach(function (ta) {
-    ta.addEventListener('keydown', function (e) {
-      if (e.key !== 'Tab') return;
-      e.preventDefault();
-      var s = ta.selectionStart; ta.value = ta.value.slice(0, s) + '    ' + ta.value.slice(ta.selectionEnd);
-      ta.selectionStart = ta.selectionEnd = s + 4;
-    });
-  });
-  // An in-page confirmation: a browser dialog would take the focus out of the proctored page.
-  document.getElementById('submit-assessment').addEventListener('click', function () {
-    var names = {};
-    form.querySelectorAll('input[type=radio]:checked').forEach(function (r) { names[r.name] = 1; });
-    document.getElementById('modal-answered').textContent = Object.keys(names).length;
-    modal.classList.remove('hidden');
-  });
-  modal.querySelector('[data-close-modal]').addEventListener('click', function () { modal.classList.add('hidden'); });
-  document.getElementById('confirm-submit').addEventListener('click', function () {
-    modal.classList.add('hidden');
-    if (form.requestSubmit) form.requestSubmit(); else form.submit();
-  });
-})();
-</script>
+<script src="{{ url_for('static', path='js/tier1.js') }}"></script>
 {% if proctoring %}<script src="{{ url_for('static', path='js/proctor.js') }}"></script>{% endif %}
 {% endblock %}

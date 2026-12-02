@@ -82,7 +82,11 @@ def test_full_capability_cycle_through_the_pages(site):
     # Exam mode: only the test on screen, proctored like the skill assessment.
     assert 'id="sidebar"' not in paper.text and "exam-mode" in paper.text and "Assessment in progress" in paper.text
     assert f'data-endpoint="/cap/integrity/{cycle_id}"' in paper.text and "proctor.js" in paper.text
-    assert "Part A · your job skills (2)" in paper.text
+    # One question per screen with a navigator, then the data pack, then the work tasks, each part time bound.
+    assert "tier1.js" in paper.text and "Part 1 · Questions" in paper.text and "Part 2 · Data pack" in paper.text
+    assert paper.text.count('class="question-panel"') == paper.text.count('data-question="') > 2  # one screen each
+    assert paper.text.count('class="task-panel"') == paper.text.count('data-task="') == 2
+    assert "JOB SKILL · C4" in paper.text and re.search(r'data-phase="questions" data-seconds="\d+"', paper.text)
     assert sorted(re.findall(r'name="s_(QB-P[AB]1)"', paper.text)) == ["QB-PA1"] * 4 + ["QB-PB1"] * 4
     assert "right" in paper.text and 'value="A"' in paper.text and "correct_option" not in paper.text
     csrf = _token(emp, "/cap/my")
@@ -92,8 +96,8 @@ def test_full_capability_cycle_through_the_pages(site):
             "s_QB-PA1": "A", "s_QB-PB1": "C"}  # Skill A right, Skill B wrong
     for qid in set(re.findall(r'name="q_([A-Z0-9-]+)"', paper.text)):
         form[f"q_{qid}"] = "B"  # every starter policy / SJT key is B
-    # Part C: one communication and one coding task, picked for B3's expected C10 / C2 levels (L2).
-    assert "Part C" in paper.text
+    # Part 3: one communication and one coding task, picked for B3's expected C10 / C2 levels (L2).
+    assert "Part 3 · Work tasks" in paper.text
     tasks = re.findall(r'name="work_(WT-[A-Z]+-\d+)"', paper.text)
     assert sorted(t.split("-")[1] for t in tasks) == ["COD", "COM"]
     for task in tasks:
@@ -203,6 +207,40 @@ def test_capability_tiers_are_proctored_with_the_same_strike_rules(site, monkeyp
     # A new cycle waits for the cool-off.
     again = mgr.post("/cap/cycles", data={"person_id": "E-B", "target_band": "", "assessor_id": "L-ONE", "csrf_token": token})
     assert again.status_code == 400 and "opens on" in again.text
+
+
+def test_tier1_clock_interview_timeout_and_exit(site):
+    """Tier 1 keeps its start time (a reload doesn't restart the clock) and records time used; a Tier 2
+    competency whose time ran out closes as it stands; Exit closes the interview stage."""
+    from services import capability_store as store
+    from services import capability as svc
+    mgr = site.login("mgr.two")
+    token = _token(mgr, "/cap/cycles")
+    assert mgr.post("/cap/bands", data={"person": "E-OTHER", "band_id": "B3", "csrf_token": token}).status_code == 303
+    started = mgr.post("/cap/cycles", data={"person_id": "E-OTHER", "target_band": "", "assessor_id": "L-ONE", "csrf_token": token})
+    cycle_id = started.headers["location"].rsplit("/", 1)[-1]
+    emp = site.login("emp.other")
+    first = emp.get(f"/cap/cycles/{cycle_id}/tier1").text
+    import json as _json
+    began = _json.loads(store.get_cycle(cycle_id)["tier1_json"])["started_at"]
+    emp.get(f"/cap/cycles/{cycle_id}/tier1")
+    assert _json.loads(store.get_cycle(cycle_id)["tier1_json"])["started_at"] == began
+    assert 'data-elapsed="' in first and "Exit the assessment" in first and "Not now" in first
+    assert emp.post(f"/cap/cycles/{cycle_id}/tier1", data={"csrf_token": _token(emp, "/cap/my"), "exit": "1"}).status_code == 303
+    result = _json.loads(store.get_cycle(cycle_id)["tier1_json"])["result"]
+    assert result["time"]["budget_seconds"] > 0 and result["time"]["late_seconds"] == 0
+    comps = list(store.interviews(cycle_id))
+    assert len(comps) >= 2 and svc.interview_seconds(3) == 540
+    page = emp.get(f"/cap/cycles/{cycle_id}/interview/{comps[0]}")
+    assert 'id="iv-timer"' in page.text and "interview.js" in page.text and "/exit" in page.text
+    timed = emp.post(f"/cap/cycles/{cycle_id}/interview/{comps[0]}",
+                     data={"csrf_token": _token(emp, "/cap/my"), "answer": "", "timed_out": "1"})
+    assert timed.status_code == 303 and store.get_interview(cycle_id, comps[0])["status"] == "failed"
+    emp.get(f"/cap/cycles/{cycle_id}/interview/{comps[1]}")
+    out = emp.post(f"/cap/cycles/{cycle_id}/exit", data={"csrf_token": _token(emp, "/cap/my")})
+    assert out.status_code == 303 and store.get_cycle(cycle_id)["status"] == "confirming"
+    from services import integrity
+    assert any(e["kind"] == "exited" for e in integrity.timeline(cycle_id))
 
 
 @pytest.mark.parametrize("username, paths", [

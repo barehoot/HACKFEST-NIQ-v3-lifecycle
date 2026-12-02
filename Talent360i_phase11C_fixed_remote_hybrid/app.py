@@ -311,7 +311,9 @@ def _end_attempt_for_integrity(request: Request, cycle_id: str):
 
 
 @app.post("/employee/assessment/{cycle_id}/submit")
-def employee_submit_assessment(request: Request, cycle_id: str, answers: Annotated[str | None, Form()] = None, csrf_token: Annotated[str, Form()] = "", user: dict = Depends(auth.require_role("employee", "admin"))):
+def employee_submit_assessment(request: Request, cycle_id: str, answers: Annotated[str | None, Form()] = None,
+                               exit: Annotated[str, Form()] = "", csrf_token: Annotated[str, Form()] = "",
+                               user: dict = Depends(auth.require_role("employee", "admin"))):
     security.validate_csrf(request, csrf_token)
     cycle = api_client.get_employee_cycle(employee_scope(user))
     if not cycle or cycle["cycle_id"] != cycle_id or cycle["status"] != "ready_for_assessment":
@@ -319,8 +321,29 @@ def employee_submit_assessment(request: Request, cycle_id: str, answers: Annotat
     api_client.submit_employee_assessment(cycle_id, answers)
     if integrity.locked(cycle_id):  # submitted at the strike limit: the attempt ends here
         return _end_attempt_for_integrity(request, cycle_id)
+    if exit:  # Exit chosen on a warning / pause screen: the attempt ends with the answers as they stood
+        return _exit_attempt(request, user, cycle_id, "mcq")
     # The score is never shown to the employee -- straight to the case-study round.
     return RedirectResponse(f"/employee/evidence/{cycle_id}", status_code=303)
+
+
+def _exit_attempt(request: Request, user: dict, cycle_id: str, stage: str):
+    cycle = api_client.get_employee_cycle(employee_scope(user))
+    if cycle and cycle["cycle_id"] == cycle_id:
+        integrity.record(cycle, stage, [{"kind": "exited"}])
+    api_client.force_submit_simulation(cycle_id, "exited")
+    governance.record_audit(user["id"], user["role"], "assessment_exited", f"/employee/evidence/{cycle_id}", details={"stage": stage})
+    request.session["flash"] = ("You exited the assessment. Your answers were submitted as they stood; your manager reviews "
+                                "them with the record of what happened.")
+    return RedirectResponse("/employee/dashboard", status_code=303)
+
+
+@app.post("/employee/evidence/{cycle_id}/exit")
+def employee_simulation_exit(request: Request, cycle_id: str, csrf_token: Annotated[str, Form()] = "",
+                             user: dict = Depends(auth.require_role("employee", "admin"))):
+    security.validate_csrf(request, csrf_token)
+    _simulation_cycle(user, cycle_id)
+    return _exit_attempt(request, user, cycle_id, "simulation")
 
 
 def _simulation_cycle(user: dict, cycle_id: str) -> dict:

@@ -54,6 +54,7 @@ STAGE_STATUS = {"mcq": "ready_for_assessment", "simulation": "mcq_submitted"}
 CAP_STAGE_STATUS = {"tier1": "tier1", "interview": "tier2"}
 KINDS = {  # what the browser may report -> severity before the rules below
     "rules_accepted": "info", "page_loaded": "info", "screen_check_unavailable": "info", "stage_started": "info",
+    "exited": "info", "time_up": "info",
     "focus_lost": "strike", "fullscreen_exit": "strike", "left_page": "strike", "reopened": "strike",
     "multi_screen": "strike",
     "paste_blocked": "minor", "copy_blocked": "minor", "drop_blocked": "minor", "context_menu": "minor",
@@ -63,6 +64,7 @@ BLOCKED = ("paste_blocked", "copy_blocked", "drop_blocked", "context_menu", "scr
 LABELS = {
     "rules_accepted": "Accepted the rules and started", "page_loaded": "Opened the assessment page",
     "stage_started": "Moved on to the next part of the assessment",
+    "exited": "Chose Exit: the part was submitted as it stood", "time_up": "Time ran out for a part: moved on automatically",
     "screen_check_unavailable": "Browser can't check for a second display",
     "focus_lost": "Left the assessment (another tab, window or app)", "fullscreen_exit": "Exited full screen",
     "left_page": "Closed, reloaded or navigated away from the page", "reopened": "Reopened the page after leaving it",

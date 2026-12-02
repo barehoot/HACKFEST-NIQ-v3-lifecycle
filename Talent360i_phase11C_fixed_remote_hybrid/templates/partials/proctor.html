@@ -1,8 +1,11 @@
 {# Proctored assessment: the rules and pledge before starting, the status bar, and the
    pause / warning / end panels. static/js/proctor.js drives it and reports to
    /employee/integrity/<cycle>; services/integrity.py holds the rules it states. #}
-{% macro proctor(cycle_id, stage, view, endpoint=none) %}
+{# exit_url: where Exit posts on pages without a test form (the simulation, the interview); on the MCQ and
+   Tier 1 pages Exit submits the test form as it stands. home: where "Not now" goes before starting. #}
+{% macro proctor(cycle_id, stage, view, endpoint=none, exit_url=none, home='/employee/dashboard') %}
 <div id="proctor" hidden data-cycle="{{ cycle_id }}" data-stage="{{ stage }}" data-endpoint="{{ endpoint or '/employee/integrity/' ~ cycle_id }}"
+     data-exit="{{ exit_url or '' }}" data-home="{{ home }}"
      data-csrf="{{ csrf_token }}" data-max="{{ view.max_strikes }}" data-strikes="{{ view.strikes }}"
      data-accepted="{{ 1 if view.accepted else 0 }}" data-stage-seen="{{ 1 if view.stage_seen else 0 }}" data-fullscreen="{{ 1 if view.fullscreen else 0 }}" data-grace="{{ view.grace }}"></div>
 
@@ -36,25 +39,36 @@
       <p class="proctor-privacy">Only what happens on this page during the assessment is recorded, with times. There is no camera, microphone or screen recording. Your manager or assessor sees the record and makes the decision.</p>
       <p class="proctor-screen" id="proctor-screen">Checking your displays…</p>
       <label class="proctor-pledge"><input type="checkbox" id="proctor-pledge"> I will complete this assessment myself, without AI tools, other people or other sources.</label>
-      <div class="proctor-actions"><button class="button" type="button" id="proctor-start" disabled>Start{{ ' in full screen' if view.fullscreen }}</button></div>
+      <div class="proctor-actions"><a class="button secondary" href="{{ home }}" id="proctor-not-now">Not now</a>
+        <button class="button" type="button" id="proctor-start" disabled>Start{{ ' in full screen' if view.fullscreen }}</button></div>
     </section>
     <section data-view="resume" hidden>
       <p class="eyebrow">PROCTORED ASSESSMENT</p>
       <h2>Continue your assessment</h2>
       <p id="proctor-resume-text">Full screen pauses while the page loads your next step.</p>
-      <div class="proctor-actions"><button class="button" type="button" id="proctor-resume">Continue{{ ' in full screen' if view.fullscreen }}</button></div>
+      <div class="proctor-actions"><button class="button secondary" type="button" data-proctor-exit>Exit the assessment</button>
+        <button class="button" type="button" id="proctor-resume">Continue{{ ' in full screen' if view.fullscreen }}</button></div>
     </section>
     <section data-view="paused" hidden>
       <p class="eyebrow tone-bad">ASSESSMENT PAUSED</p>
       <h2 id="proctor-paused-title">Return to full screen</h2>
       <p id="proctor-paused-text">The assessment continues in full screen.</p>
-      <div class="proctor-actions"><button class="button" type="button" id="proctor-paused-go">Return to full screen</button></div>
+      <div class="proctor-actions"><button class="button secondary" type="button" data-proctor-exit>Exit the assessment</button>
+        <button class="button" type="button" id="proctor-paused-go">Return to full screen</button></div>
     </section>
     <section data-view="warning" hidden>
       <p class="eyebrow tone-bad">STRIKE RECORDED</p>
       <h2 id="proctor-warning-title">You left the assessment</h2>
       <p id="proctor-warning-text"></p>
-      <div class="proctor-actions"><button class="button" type="button" id="proctor-warning-ok">Return to the assessment</button></div>
+      <div class="proctor-actions"><button class="button secondary" type="button" data-proctor-exit>Exit the assessment</button>
+        <button class="button" type="button" id="proctor-warning-ok">Return to the assessment</button></div>
+    </section>
+    <section data-view="exit" hidden>
+      <p class="eyebrow tone-bad">EXIT THE ASSESSMENT</p>
+      <h2>Exit now?</h2>
+      <p>Exiting ends this part of the assessment: your answers are submitted as they stand and you can't come back to it. Your {{ 'assessor' if stage in ('tier1', 'interview') else 'manager' }} sees that you chose to exit.</p>
+      <div class="proctor-actions"><button class="button secondary" type="button" id="proctor-exit-back">Back</button>
+        <button class="button danger" type="button" id="proctor-exit-confirm">Exit and submit</button></div>
     </section>
     <section data-view="loading" hidden>
       <p class="eyebrow">PROCTORED ASSESSMENT</p>

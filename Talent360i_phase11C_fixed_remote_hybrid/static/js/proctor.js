@@ -34,7 +34,9 @@
   const isFull = () => Boolean(document.fullscreenElement);
   const enterFull = () => (cfg.fullscreen && !isFull() ? doc.requestFullscreen().catch(() => {}) : Promise.resolve());
 
+  let currentView = null;
   function show(view) {
+    currentView = view;
     overlay.hidden = !view;
     overlay.querySelectorAll('[data-view]').forEach((el) => { el.hidden = el.dataset.view !== view; });
     document.body.classList.toggle('proctor-paused', Boolean(view));
@@ -125,6 +127,49 @@
   }
   $('proctor-paused-go').addEventListener('click', resumeIfClear);
   $('proctor-warning-ok').addEventListener('click', resumeIfClear);
+
+  // Facts the test page reports through the same channel (e.g. a part's time ran out).
+  document.addEventListener('t360:proctor-event', (e) => {
+    const kind = e.detail && e.detail.kind;
+    if (kind === 'time_up') send([{ kind }]);
+  });
+
+  // ---- exit: offered on the warning, pause and continue screens --------------------------
+  let exitFrom = null;
+  document.querySelectorAll('[data-proctor-exit]').forEach((button) => button.addEventListener('click', () => {
+    exitFrom = currentView;
+    show('exit');
+  }));
+  $('proctor-exit-back').addEventListener('click', () => { if (exitFrom === 'resume') show('resume'); else resumeIfClear(); });
+  $('proctor-exit-confirm').addEventListener('click', () => {
+    if (ended) return;
+    ended = true;
+    active = false;
+    const form = $('assessment-form');
+    if (form && (cfg.stage === 'mcq' || cfg.stage === 'tier1')) {
+      // The test form goes in as it stands, marked as an exit (the server records it and ends the part).
+      if (cfg.stage === 'tier1') send([{ kind: 'exited' }]);
+      const flag = document.createElement('input');
+      Object.assign(flag, { type: 'hidden', name: 'exit', value: '1' });
+      form.append(flag);
+      markLeaving();
+      const confirm = $('confirm-submit');
+      if (confirm) confirm.click(); else form.submit();
+    } else if (root.dataset.exit) {
+      markLeaving();
+      const post = document.createElement('form');
+      post.method = 'post';
+      post.action = root.dataset.exit;
+      const token = document.createElement('input');
+      Object.assign(token, { type: 'hidden', name: 'csrf_token', value: cfg.csrf });
+      post.append(token);
+      document.body.append(post);
+      post.submit();
+    } else {
+      markLeaving();
+      window.location.assign(root.dataset.home || '/');
+    }
+  });
 
   function checkScreen() {
     const now = screenState();
@@ -241,7 +286,7 @@
     if (content && nextRoot && here) {
       here.replaceWith(document.adoptNode(content));
       const newStage = nextRoot.dataset.stage !== cfg.stage;
-      ['stage', 'endpoint', 'csrf', 'strikes'].forEach((k) => { root.dataset[k] = nextRoot.dataset[k]; });
+      ['stage', 'endpoint', 'csrf', 'strikes', 'exit', 'home'].forEach((k) => { root.dataset[k] = nextRoot.dataset[k] || ''; });
       Object.assign(cfg, { stage: nextRoot.dataset.stage, endpoint: nextRoot.dataset.endpoint, csrf: nextRoot.dataset.csrf,
                            strikes: Number(nextRoot.dataset.strikes), stageSeen: true });
       if (newStage) send([{ kind: 'stage_started' }]);  // so a later reopen of this part reads as a return

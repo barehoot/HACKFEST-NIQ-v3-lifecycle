@@ -3,10 +3,12 @@
 {% block title %}Tier 2 interview · {{ view.comp.comp_id }}{% endblock %}{% block breadcrumb %}Assessment / Tier 2 interview{% endblock %}
 {% block content %}
 {# Proctored like Tier 1: full screen, strikes, no copy / paste; answers post in the background so full screen stays on. #}
-{% if proctoring %}{{ proctor(c.cap_cycle_id, 'interview', proctoring, '/cap/integrity/' ~ c.cap_cycle_id) }}{% endif %}
+{% if proctoring %}{{ proctor(c.cap_cycle_id, 'interview', proctoring, '/cap/integrity/' ~ c.cap_cycle_id,
+                               exit_url='/cap/cycles/' ~ c.cap_cycle_id ~ '/exit', home='/cap/cycles/' ~ c.cap_cycle_id) }}{% endif %}
 <div id="proctor-content">
-<div class="page-heading"><div><p class="eyebrow">{{ c.cap_cycle_id }} · TIER 2 OF 4 · AI INTERVIEW · {{ view.band.band_id }} · EXPECTED L{{ view.band.expected_level }} · {{ view.band.depth|replace('_', ' ') }}</p>
-  <h1>{{ view.comp.comp_id }} {{ view.comp.name }}</h1><p>“{{ view.comp.question }}” Answer with a real, specific example from your own work: what you did, how, and the result.{% if view.comp.job_skills %} The questions use your job skills here: {{ view.comp.job_skills|join(', ') }}.{% endif %} Up to three follow-up questions. An assessor confirms every score in Tier 3.</p></div></div>
+<div class="assessment-header"><div><p class="eyebrow">{{ c.cap_cycle_id }} · TIER 2 OF 4 · AI INTERVIEW · {{ view.band.band_id }} · EXPECTED L{{ view.band.expected_level }} · {{ view.band.depth|replace('_', ' ') }}</p>
+  <h1>{{ view.comp.comp_id }} {{ view.comp.name }}</h1><p>“{{ view.comp.question }}” Answer with a real, specific example from your own work: what you did, how, and the result.{% if view.comp.job_skills %} The questions use your job skills here: {{ view.comp.job_skills|join(', ') }}.{% endif %} Up to three follow-up questions. An assessor confirms every score in Tier 3.</p></div>
+  {% if iv.status == 'open' %}<div class="timer" id="iv-timer" data-seconds="{{ view.seconds_left }}"><small>TIME LEFT · {{ view.comp.comp_id }} ({{ (view.budget / 60)|int }} MIN)</small><b>--:--</b></div>{% endif %}</div>
 {% if notice %}<div class="flash ok" role="status">{{ notice }}</div>{% endif %}
 
 <div class="pill-row" aria-label="Interview progress">{% for t in view.targets %}{% set st = t.interview.status if t.interview else 'open' %}
@@ -21,8 +23,8 @@
 
 {% if iv.status == 'open' %}
 <form method="post" action="/cap/cycles/{{ c.cap_cycle_id }}/interview/{{ view.comp.comp_id }}" class="form-stack lc-card lc-section"
-      data-busy-label="The interviewer is reading your answer…">
-  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      id="iv-form" data-busy-label="The interviewer is reading your answer…">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="timed_out" value="">
   <label>Your answer<textarea name="answer" rows="6" maxlength="3000" placeholder="Describe the situation, what you did and the result."></textarea></label>
   <p class="lc-meta">Follow-ups used: {{ iv.probes_used }} of 3.</p>
   <div class="pill-row"><button class="button primary" type="submit">Send answer</button>
@@ -34,4 +36,4 @@
 {% endif %}
 </div>
 {% endblock %}
-{% block page_scripts %}{% if proctoring %}<script src="{{ url_for('static', path='js/proctor.js') }}"></script>{% endif %}{% endblock %}
+{% block page_scripts %}<script src="{{ url_for('static', path='js/interview.js') }}"></script>{% if proctoring %}<script src="{{ url_for('static', path='js/proctor.js') }}"></script>{% endif %}{% endblock %}
