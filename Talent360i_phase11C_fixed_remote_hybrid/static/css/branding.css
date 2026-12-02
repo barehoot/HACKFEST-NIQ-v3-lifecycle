@@ -2,11 +2,13 @@
 .brand-logo-track { opacity: .36; }
 .brand-logo-trace { stroke-dasharray: 1 1; stroke-dashoffset: 0; }
 
+/* The line draws the whole infinity mark, then its tail follows round the same way until it is
+   gone, and the next lap starts: one continuous full loop, never reversing. */
 @media (prefers-reduced-motion: no-preference) {
-  .brand-logo-trace { animation: brand-trace-infinity 6s ease-in-out infinite; }
+  .brand-logo-trace { animation: brand-trace-infinity 5s linear infinite; }
 }
 
 @keyframes brand-trace-infinity {
-  0%, 100% { stroke-dashoffset: 1; }
-  45%, 62% { stroke-dashoffset: 0; }
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: -1; }
 }
