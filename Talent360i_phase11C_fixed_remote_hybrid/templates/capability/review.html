@@ -74,7 +74,7 @@
 <form action="/cap/cycles/{{ c.cap_cycle_id }}/review" method="post" class="card validation-card decision-card" id="decision" data-busy-label="Recording the decision and booking the training…">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <div class="section-heading" style="margin-top:0"><div><h2>Outcome &amp; decision</h2>
-    <p>Every level is filled in from the assessment. Change any of them if your own evidence says otherwise and add a comment; then decide.</p></div>
+    <p>Everything is already filled in from the assessment. Tick the skills to certify, then <b>Approve</b> (skill-up training is booked) or <b>Reject</b> (gap training is booked). Change a level only if your own evidence says otherwise.</p></div>
     <span class="badge {{ 'success' if rec.band == 'strong' else 'danger' }}">{{ 'Strong result' if rec.band == 'strong' else 'Low result' }}</span></div>
   <div class="recommend {{ rec.band }}">
     <b>Recommended: {{ 'Approve, certify the levels and assign level-up training' if rec.decision == 'approved' else 'Send back to retake (assessment-integrity breach)' if rec.decision == 'sent_back' else 'Reject and assign gap training' }}</b>
@@ -103,8 +103,11 @@
     </tbody></table></div>
   {% endif %}
 
-  <h3 class="review-h">Capabilities · grade {{ c.target_band }}</h3>
-  <p class="lc-meta">Scores are 1-5 against the grade's expected level (3 = expected, 1 = the level below, 5 = the level above), filled in from the questions and the simulation. DEEP needs 3+, others must not be 1.</p>
+  {% set gaps = view.comps|selectattr('blocking')|list %}
+  <details class="lc-disclosure cap-scores" {{ 'open' if error and 'C' in error else '' }}>
+    <summary><span><b>Capabilities · grade {{ c.target_band }}</b> <small class="muted">· scored by the AI from the assessment · open only to change a score</small></span>
+      <span class="badge {{ 'danger' if gaps else 'success' }}">{{ (gaps|length ~ ' below the expected level: ' ~ (gaps|map(attribute='comp_id')|join(', '))) if gaps else 'All at the expected level' }}</span></summary>
+  <p class="lc-meta">1-5 against the grade's expected level (3 = expected, 1 = the level below, 5 = the level above). DEEP needs 3+, others must not be 1. Change a score only if your own evidence says otherwise, and add a comment.</p>
   <div class="table-wrap"><table class="outcome-table cap-review">
     <thead><tr><th>Capability</th><th>Expected</th><th>Hard H1</th><th>Hard H2</th><th>Soft S1</th><th>Evidence</th><th>Comment (needed if you change a score)</th></tr></thead>
     <tbody>
@@ -124,16 +127,17 @@
     </tr>
     {% endfor %}
     </tbody></table></div>
+  </details>
 
   <label for="note" class="decision-label"><b>Rationale</b> <small>(required when your decision differs from the recommendation{% if view.risk == 'high' %}; approving overrides an integrity breach and needs at least {{ view.override_min }} characters{% endif %})</small></label>
   <textarea id="note" name="note" rows="3" maxlength="2000" placeholder="What did you weigh up? e.g. in scenario 2 they… / the integrity record…"></textarea>
   <div class="decision-options">
     <div class="decision-option {{ 'recommended' if rec.decision == 'approved' }}">
-      <button class="button success-button" name="decision" value="approved" type="submit">Approve &amp; certify ticked levels</button>
+      <button class="button success-button" name="decision" value="approved" type="submit">Approve · assign skill-up training</button>
       <small>The ticked job skills are certified at the level shown; un-ticked weak skills are recorded as gaps. Level-up training from the catalogue is booked on the calendar.</small>
     </div>
     <div class="decision-option {{ 'recommended' if rec.decision == 'rejected' }}">
-      <button class="button danger-button" name="decision" value="rejected" type="submit">Reject &amp; assign gap training</button>
+      <button class="button danger-button" name="decision" value="rejected" type="submit">Reject · assign gap training</button>
       <small>Nothing is certified; the levels shown for weak skills and capabilities are recorded as confirmed gaps, and gap training from the catalogue is booked.</small>
     </div>
     <div class="decision-option {{ 'recommended' if rec.decision == 'sent_back' }}">

@@ -1360,9 +1360,14 @@ def _close_interview(cycle: dict, comp_id: str) -> str | None:
 # Assessor confirmation, second score, decision
 # ---------------------------------------------------------------------------
 
+def is_reviewer(cycle: dict, user: dict) -> bool:
+    """Who reviews and decides: the person's line manager, or the reviewer named at the start."""
+    return user["id"] != cycle["user_id"] and user["id"] in (cycle.get("assessor_id"), cycle.get("manager_id"))
+
+
 def _require_assessor(cycle: dict, user: dict) -> None:
-    if user["id"] != cycle.get("assessor_id"):
-        raise PermissionError("Only the cycle's assessor confirms scores.")
+    if not is_reviewer(cycle, user):
+        raise PermissionError("Only the person's line manager (or the named reviewer) reviews this assessment.")
     role_grants.sod_check("cap_confirm", user["id"], subject_id=cycle["user_id"], item_id=cycle["cap_cycle_id"],
                           active_role=user["role"])
 

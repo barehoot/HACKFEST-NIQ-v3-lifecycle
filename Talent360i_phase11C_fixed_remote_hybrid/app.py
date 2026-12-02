@@ -564,11 +564,12 @@ def manager_validations(request: Request, user: dict = Depends(auth.require_role
     cap_reviews = []
     for c in cap:
         if c["status"] == "confirming":
+            mine = capability_service.is_reviewer(c, user)
             try:
-                cap_reviews.append({"cycle": c, "rec": capability_service.review_view(c["cap_cycle_id"], user)["recommendation"]
-                                    if c.get("assessor_id") == user["id"] else None})
+                rec = capability_service.review_view(c["cap_cycle_id"], user)["recommendation"] if mine else None
             except (capability_store.CapabilityError, PermissionError):
-                cap_reviews.append({"cycle": c, "rec": None})
+                rec = None
+            cap_reviews.append({"cycle": c, "rec": rec, "mine": mine})
     return render(request, "manager/validations.html", cycles=cycles, outcomes=outcomes, cap_reviews=cap_reviews,
                   cap_in_progress=[c for c in cap if c["status"] in ("tier1", "tier2")],
                   cap_decided=[c for c in cap if c["status"] == "decided"][:10],

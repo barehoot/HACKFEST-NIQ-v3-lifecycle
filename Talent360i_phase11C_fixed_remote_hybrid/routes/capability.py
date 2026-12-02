@@ -49,7 +49,8 @@ def _guard(fn):
 @router.get("/cap/my")
 def cap_my(request: Request, user: dict = Depends(auth.require_user)):
     mine = store.list_cycles(user_ids=[user["id"]])
-    assessing = store.list_cycles(assessor_id=user["id"])
+    # The assessments this person reviews: as the named reviewer or as the line manager.
+    assessing = [c for c in store.list_cycles(limit=500) if c["status"] != "cancelled" and capability.is_reviewer(c, user)]
     return render(request, "capability/my.html", mine=mine, assessing=assessing, band=store.get_band(user["id"]),
                   notice=pop_flash(request), verdicts={c["cap_cycle_id"]: _verdict(c) for c in mine + assessing})
 
@@ -139,7 +140,7 @@ def cap_scorecard(request: Request, cycle_id: str, user: dict = Depends(auth.req
         raise HTTPException(_error_status(exc), str(exc)) from None
     cycle = card["cycle"]
     return render(request, "capability/scorecard.html", card=card, notice=pop_flash(request),
-                  is_subject=user["id"] == cycle["user_id"], is_assessor=user["id"] == cycle.get("assessor_id"),
+                  is_subject=user["id"] == cycle["user_id"], is_assessor=capability.is_reviewer(cycle, user),
                   can_manage=capability.can_manage(cycle, user))
 
 
