@@ -1,0 +1,126 @@
+{% extends 'base.html' %}
+{% block title %}{{ view.project.name }}{% endblock %}{% block breadcrumb %}Resource planning / {{ view.project.name }}{% endblock %}
+{% block content %}{% set p = view.project %}{% set f = view.funnel %}
+<div class="page-heading"><div><p class="eyebrow">PROJECT · {{ p.project_id }}</p><h1>{{ p.name }}</h1>
+  <div class="rp-chips"><span class="rp-chip{{ ' bad' if p.kind == 'urgent' else ' info' if p.kind == 'temporary' else '' }}">{{ kinds[p.kind] }}</span>
+    <span class="rp-chip rp-status {{ p.status }}">{{ p.status }}</span>{% if p.priority == 'high' %}<span class="rp-chip must">High priority</span>{% endif %}
+    <span class="rp-chip">{{ p.start_date }} → {{ p.end_date }}</span><span class="rp-chip ai">{{ modes[p.approval_mode] }}</span></div>
+  <p>{% if p.client %}{{ p.client }} · {% endif %}Owner {{ p.owner_name or p.owner_id }}{% if p.dept_name %} · {{ p.dept_name }}{% endif %} · PM {{ p.pm_name or '— not set' }} · SME {{ p.sme_name or '—' }}</p></div>
+  <div class="rp-chips">{% if view.can_run %}<a class="btn-ghost" href="/rp">← Projects</a>{% else %}<a class="btn-ghost" href="/rp/mine">← My projects</a>{% endif %}
+    <a class="btn-ghost" href="/rp/projects/{{ p.project_id }}/export.json" title="For HR / ERP resource-management systems">Export JSON</a></div></div>
+{% if notice %}<div class="flash ok" role="status">{{ notice }}</div>{% endif %}
+{% if error %}<div class="flash err" role="alert">{{ error }}</div>{% endif %}
+
+<section class="lc-grid-2 lc-section">
+  <article class="lc-card"><div class="lc-card-head"><div><h2>OAC funnel</h2><p>Record what Optimize and Automate took off the request; Consolidate fills from confirmed internal people; what remains is the hire.</p></div></div>
+    {% include 'rp/_funnel.html' %}
+    {% if view.can_run %}
+    <details class="lc-disclosure" style="margin-top:12px"><summary>Record the Optimize and Automate steps</summary>
+      <form method="post" action="/rp/projects/{{ p.project_id }}/update" class="lc-form" style="padding:12px 14px">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div class="row">
+          <label>Requested FTE<input type="number" step="0.5" min="0" name="requested" value="{{ '%g'|format(f.requested) }}"></label>
+          <label>After Optimize<input type="number" step="0.5" min="0" name="after_optimize" value="{{ '%g'|format(f.after_optimize) }}"></label>
+          <label>After Automate<input type="number" step="0.5" min="0" name="after_automate" value="{{ '%g'|format(f.after_automate) }}"></label>
+        </div>
+        <label>What Optimize changed<input name="optimize_note" maxlength="400" value="{{ f.optimize_note or '' }}" placeholder="e.g. merged two weekly reconciliations; dropped the legacy report"></label>
+        <label>What Automate took<input name="automate_note" maxlength="400" value="{{ f.automate_note or '' }}" placeholder="e.g. the AI coding assistant handles first-pass coding"></label>
+        <div class="actions"><button class="button secondary" type="submit">Save funnel</button></div>
+      </form></details>
+    {% endif %}
+  </article>
+  <article class="lc-card"><div class="lc-card-head"><div><h2>Team &amp; settings</h2><p>The leader assigns the project manager and an SME; both are told, and both can open the project.</p></div></div>
+    {% if view.can_run %}
+    <form method="post" action="/rp/projects/{{ p.project_id }}/update" class="lc-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="row">
+        <label>Project manager<select name="pm_id"><option value="">— not set —</option>{% for m in managers %}<option value="{{ m.user_id }}"{{ ' selected' if p.pm_id == m.user_id }}>{{ m.full_name }} ({{ m.role }})</option>{% endfor %}</select></label>
+        <label>SME<select name="sme_id"><option value="">—</option>{% for s in smes %}<option value="{{ s.user_id }}"{{ ' selected' if p.sme_id == s.user_id }}>{{ s.full_name }}</option>{% endfor %}</select></label>
+      </div>
+      <div class="row">
+        <label>Status<select name="status">{% for s in statuses %}<option value="{{ s }}"{{ ' selected' if p.status == s }}>{{ s|title }}</option>{% endfor %}</select></label>
+        <label>How people join<select name="approval_mode">{% for k, label in modes.items() %}<option value="{{ k }}"{{ ' selected' if p.approval_mode == k }}>{{ label }}</option>{% endfor %}</select></label>
+      </div>
+      <div class="actions"><button class="button secondary" type="submit">Save</button></div>
+    </form>
+    {% else %}<p class="lc-sub">You're on the project team as {{ 'project manager' if p.pm_id == current_user.id else 'SME' }}.</p>{% endif %}
+    {% if p.description or p.scope_in or p.scope_out %}
+    <details class="lc-disclosure" style="margin-top:12px"{{ ' open' if not view.can_run }}><summary>Description &amp; scope</summary>
+      <div style="padding:10px 14px;font-size:12.5px;line-height:1.55">{% if p.description %}<p style="white-space:pre-line">{{ p.description }}</p>{% endif %}
+        {% if p.scope_in %}<p><b>In scope.</b> {{ p.scope_in }}</p>{% endif %}{% if p.scope_out %}<p><b>Out of scope.</b> {{ p.scope_out }}</p>{% endif %}</div></details>
+    {% endif %}
+  </article>
+</section>
+
+<section class="lc-section lc-card" id="demand">
+  <div class="lc-card-head"><div><h2>Roles needed</h2><p>Each role is people × allocation × dates, with the skills (minimum level, must-have or not) and capabilities it needs. "Find people" runs the Resource Planner.</p></div></div>
+  {% for d in view.demands %}
+  <div class="rp-demand">
+    <div class="rp-demand-head"><div><h3>{{ d.title }}</h3><p>{{ d.people }} × {{ d.allocation_pct }}% ({{ '%g'|format(d.fte) }} FTE) · {{ d.start_date }} → {{ d.end_date }}{% if d.notes %} · {{ d.notes }}{% endif %}</p>
+      <div class="rp-fill" aria-label="{{ d.filled }} of {{ d.people }} confirmed">{% for i in range(d.people) %}<span class="{{ 'on' if i < d.filled else 'tent' if i < d.assigned|length else '' }}"></span>{% endfor %}</div></div>
+      {% if view.can_run %}<div class="rp-chips"><a class="button primary" href="/rp/demand/{{ d.demand_id }}/match">Find people{{ ' (' ~ d.open ~ ' open)' if d.open }}</a>
+        <form method="post" action="/rp/demand/{{ d.demand_id }}/cancel" onsubmit="return confirm('Remove this role from the project?')"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn-ghost" type="submit">Remove</button></form></div>{% endif %}
+    </div>
+    <div class="rp-chips" style="margin-top:8px">{% for s in d.skills %}<span class="rp-chip{{ ' must' if s.must }}">{{ s.skill }} · L{{ s.min_level }}+{{ ' · must' if s.must }}</span>{% endfor %}
+      {% for c in d.caps %}<span class="rp-chip ai">{{ c.comp_id }} {{ comp_names.get(c.comp_id, '') }} ≥ {{ c.min_score }}</span>{% endfor %}</div>
+    {% if d.assigned %}
+    <div class="table-wrap" style="margin-top:8px"><table><thead><tr><th>Person</th><th>Status</th><th>Match</th><th>Note</th><th></th></tr></thead><tbody>
+    {% for a in d.assigned %}<tr><td><b>{{ a.person_name }}</b></td><td><span class="rp-chip rp-status {{ a.status }}">{{ 'waiting on employee' if a.status == 'released' else 'waiting on manager' if a.status == 'nominated' else a.status }}</span>{% if a.upskill_booked %} <span class="rp-chip info">{{ a.upskill_booked }} course{{ 's' if a.upskill_booked != 1 }} booked</span>{% endif %}</td>
+      <td>{{ a.match.score }}{% if a.match.category %} <small>· {{ a.match.category }}</small>{% endif %}</td>
+      <td><small>{{ a.note or '' }}</small>{% if a.concern %}<br><span class="rp-chip warn">Concern</span> <small>{{ a.concern }}</small>{% endif %}</td>
+      <td>{% if view.can_run %}<form method="post" action="/rp/assignments/{{ a.assignment_id }}/withdraw" onsubmit="return confirm('Release {{ a.person_name }} from the project?')"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn-ghost" type="submit">Withdraw</button></form>{% endif %}</td></tr>{% endfor %}
+    </tbody></table></div>
+    {% endif %}
+  </div>
+  {% else %}<div class="lc-empty">No roles yet.{% if view.can_run %} Add one below; the AI consult can draft the skills first.{% endif %}</div>{% endfor %}
+</section>
+
+{% if view.can_run %}
+<section class="lc-grid-2 lc-section">
+  <article class="lc-card" id="ai"><div class="lc-card-head"><div><h2>AI consult</h2><p>The AI reads the description and scope and drafts the skills the work needs. Each one quotes the text that justifies it; it proposes, you decide. Tick the ones you want and they go into the role form.</p></div>
+    <form method="post" action="/rp/projects/{{ p.project_id }}/ai"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button secondary" type="submit" data-busy="Reading the project…">{{ 'Ask again' if p.ai.skills else 'Ask the AI' }}</button></form></div>
+    {% if p.ai.skills %}
+    {% if p.ai.summary %}<p class="lc-sub">{{ p.ai.summary }}</p>{% endif %}
+    <div class="rp-ai-list">{% for s in p.ai.skills %}
+      <label class="rp-ai-item"><input type="checkbox" class="rp-ai-pick" data-skill="{{ s.skill }}" data-level="{{ s.level }}" data-must="{{ 1 if s.must else 0 }}" data-comp="{{ s.comp_id or '' }}" checked>
+        <span><b>{{ s.skill }}</b>{% if s.comp_id %} <small class="rp-chip ai">{{ s.comp_id }} {{ comp_names.get(s.comp_id, '') }}</small>{% endif %}{% if s.quote %}<q>{{ s.quote }}</q>{% elif s.rationale %}<q>{{ s.rationale }}</q>{% endif %}</span>
+        <span class="rp-chip{{ ' must' if s.must }}">L{{ s.level }}{{ ' · must' if s.must }}</span></label>{% endfor %}</div>
+    <div class="actions" style="margin-top:10px"><button class="button secondary" type="button" id="rp-ai-use">Use ticked skills in a new role ↓</button>
+      <small class="hint">Drafted by {{ 'the AI agent' if p.ai.generated_by == 'agent' else 'rules (AI offline)' if p.ai.generated_by == 'rules' else 'nobody: the AI was unavailable' }} · {{ p.ai.at[:16]|replace('T', ' ') }}</small></div>
+    {% elif p.ai %}<div class="lc-empty">The AI found no skills it could justify from this text. Add detail to the description (processes, data, tools), or add skills by hand.</div>
+    {% else %}<div class="lc-empty">Not asked yet.</div>{% endif %}
+  </article>
+
+  <article class="lc-card" id="add-role"><div class="lc-card-head"><div><h2>Add a role</h2><p>Only verified levels (assessed or manager-certified) count toward the match.</p></div></div>
+    <form method="post" action="/rp/projects/{{ p.project_id }}/demand" class="lc-form" id="rp-demand-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label>Role<input name="title" required maxlength="120" placeholder="e.g. Retail data analyst"></label>
+      <div class="row">
+        <label>People<input type="number" name="people" min="1" max="200" value="1"></label>
+        <label>Allocation %<input type="number" name="allocation_pct" min="5" max="100" step="5" value="50"></label>
+        <label>From<input type="date" name="start_date" value="{{ p.start_date }}"></label>
+        <label>To<input type="date" name="end_date" value="{{ p.end_date }}"></label>
+      </div>
+      <div><div style="font-size:12px;font-weight:650;color:#4c5c74;margin-bottom:5px">Skills (minimum level 1-5)</div>
+        <div class="rp-skillrows" id="rp-skillrows">
+          {% for n in range(3) %}<div class="rp-skillrow"><input name="skill_{{ n }}" maxlength="100" placeholder="Skill"><select name="level_{{ n }}">{% for l in range(1, 6) %}<option value="{{ l }}"{{ ' selected' if l == 3 }}>L{{ l }}+</option>{% endfor %}</select>
+            <label class="check"><input type="checkbox" name="must_{{ n }}" value="1"> must-have</label><button type="button" class="rp-row-del" aria-label="Remove row">×</button></div>{% endfor %}
+        </div>
+        <button type="button" class="btn-ghost" id="rp-add-row" style="margin-top:6px">+ Skill</button></div>
+      <details class="lc-disclosure"><summary>Capabilities (optional minimum scores)</summary>
+        <div class="rp-caps" style="padding:10px 14px">{% for cid, name in competencies %}<label><span>{{ cid }} {{ name }}</span><select name="cap_{{ cid }}" data-comp="{{ cid }}"><option value="">—</option>{% for l in range(1, 6) %}<option value="{{ l }}">≥ {{ l }}</option>{% endfor %}</select></label>{% endfor %}</div></details>
+      <label>Notes<input name="notes" maxlength="600" placeholder="optional: shift, location, client-facing…"></label>
+      <div class="actions"><button class="button primary" type="submit">Add role</button></div>
+    </form>
+  </article>
+</section>
+{% endif %}
+
+<section class="lc-section lc-card" id="ledger">
+  <div class="lc-card-head"><div><h2>Ledger</h2><p>Every planning step, who did it and when (append-only).</p></div></div>
+  {% if view.events %}<ul class="rp-timeline">{% for e in view.events %}<li><time>{{ e.created_at[:16]|replace('T', ' ') }}</time>
+    <span><b>{{ event_labels.get(e.action, e.action) }}</b>{% if e.person %} · {{ e.person }}{% endif %}{% if e.detail.title %} · {{ e.detail.title }}{% endif %}{% if e.detail.status and e.action == 'project_updated' %} · status {{ e.detail.status }}{% endif %} <small>by {{ e.actor_name or e.actor_id }}</small></span></li>{% endfor %}</ul>
+  {% else %}<div class="lc-empty">Nothing yet.</div>{% endif %}
+</section>
+<script src="{{ url_for('static', path='js/rp.js') }}"></script>
+{% endblock %}

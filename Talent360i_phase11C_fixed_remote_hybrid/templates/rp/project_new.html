@@ -1,0 +1,55 @@
+{% extends 'base.html' %}{% block title %}Onboard a project{% endblock %}{% block breadcrumb %}Resource planning / New project{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">CAPABILITY RESOURCE PLANNING · OAC</p><h1>Onboard a project</h1>
+  <p>Define the boundary: what the work is, what's in and out of scope, the dates and who decides. Write the description the way you'd brief a person; the AI reads it to draft the skills the work needs.</p></div>
+  <a class="btn-ghost" href="/rp">← Projects</a></div>
+{% if error %}<div class="flash err" role="alert">{{ error }}</div>{% endif %}
+
+<form method="post" action="/rp/projects/new" class="lc-form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <section class="lc-grid-2 lc-section">
+    <article class="lc-card"><div class="lc-card-head"><div><h2>The project</h2></div></div>
+      <div class="lc-form">
+        <div class="row">
+          <label>Project name<input name="name" required maxlength="120" value="{{ form.name or '' }}" placeholder="e.g. Retail Q1 data migration"></label>
+          <label>Client / business unit<input name="client" maxlength="120" value="{{ form.client or '' }}" placeholder="optional"></label>
+        </div>
+        <div class="row">
+          <label>Kind<select name="kind">{% for k, label in kinds.items() %}<option value="{{ k }}"{{ ' selected' if form.kind == k }}>{{ label }}</option>{% endfor %}</select></label>
+          <label>Priority<select name="priority">{% for p in priorities %}<option value="{{ p }}"{{ ' selected' if (form.priority or 'medium') == p }}>{{ p|title }}</option>{% endfor %}</select></label>
+        </div>
+        <div class="row">
+          <label>Start<input type="date" name="start_date" required value="{{ form.start_date or today }}"></label>
+          <label>End<input type="date" name="end_date" required value="{{ form.end_date or '' }}"></label>
+        </div>
+        <label>Description: the work, processes, data and tools<textarea name="description" rows="6" maxlength="4000" placeholder="e.g. Migrate the retail panel's weekly coding from the legacy tool to the new platform; validate outputs against the old run; SQL and Python for the reconciliation; client calls weekly.">{{ form.description or '' }}</textarea>
+          <span class="hint">The AI only proposes skills it can quote from this text, so be specific.</span></label>
+        <div class="row">
+          <label>In scope<textarea name="scope_in" rows="3" maxlength="1500">{{ form.scope_in or '' }}</textarea></label>
+          <label>Out of scope<textarea name="scope_out" rows="3" maxlength="1500">{{ form.scope_out or '' }}</textarea></label>
+        </div>
+      </div>
+    </article>
+    <article class="lc-card"><div class="lc-card-head"><div><h2>Ownership &amp; approval</h2></div></div>
+      <div class="lc-form">
+        <div class="row">
+          <label>Department<select name="dept_id"><option value="">—</option>{% for d in departments %}<option value="{{ d.dept_id }}"{{ ' selected' if form.dept_id == d.dept_id }}>{{ d.name }}</option>{% endfor %}</select>
+            <span class="hint">People from it rank slightly higher.</span></label>
+          <label>Vertical<select name="tower"><option value="">—</option>{% for v in verticals %}<option value="{{ v.code }}"{{ ' selected' if form.tower == v.code }}>{{ v.name or v.code }}</option>{% endfor %}</select></label>
+        </div>
+        <fieldset class="lc-form" style="border:0;padding:0;margin:0"><legend style="font-size:12px;font-weight:650;color:#4c5c74;margin-bottom:6px">How people join</legend>
+          {% for k, label in modes.items() %}<label class="check"><input type="radio" name="approval_mode" value="{{ k }}"{{ ' checked' if (form.approval_mode or 'release') == k }}> {{ label }}{{ ' (recommended)' if k == 'release' }}</label>{% endfor %}
+          <span class="hint">You can change this on the project later. In every mode the employee is told and can raise a concern.</span>
+        </fieldset>
+        <div class="row">
+          <label>Project manager<select name="pm_id"><option value="">— later —</option>{% for m in managers %}<option value="{{ m.user_id }}"{{ ' selected' if form.pm_id == m.user_id }}>{{ m.full_name }} ({{ m.role }})</option>{% endfor %}</select></label>
+          <label>SME (optional)<select name="sme_id"><option value="">—</option>{% for s in smes %}<option value="{{ s.user_id }}"{{ ' selected' if form.sme_id == s.user_id }}>{{ s.full_name }}</option>{% endfor %}</select></label>
+        </div>
+        <label>FTE requested<input type="number" name="requested_fte" min="0" max="500" step="0.5" value="{{ form.requested_fte or '' }}" placeholder="e.g. 3">
+          <span class="hint">The demand as first raised: the top of the OAC funnel. Blank = the sum of the roles you add.</span></label>
+      </div>
+    </article>
+  </section>
+  <div class="actions"><button class="button primary" type="submit">Create project</button><a class="btn-ghost" href="/rp">Cancel</a></div>
+</form>
+{% endblock %}

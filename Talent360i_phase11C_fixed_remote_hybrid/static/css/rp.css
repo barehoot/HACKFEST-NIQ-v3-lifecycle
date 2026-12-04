@@ -1,0 +1,116 @@
+/* Capability Resource Planning (Talent 360i with OAC): projects, the OAC funnel, match, workload. */
+
+.rp-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 18px; }
+.rp-kpi { background: #fff; border: 1px solid var(--lc-line); border-radius: 12px; padding: 12px 14px; box-shadow: var(--lc-shadow); }
+.rp-kpi span { display: block; font-size: 11.5px; color: var(--lc-muted); font-weight: 650; }
+.rp-kpi strong { display: block; font-size: 24px; color: var(--lc-ink); margin: 4px 0 2px; }
+.rp-kpi small { font-size: 11px; color: var(--lc-muted); }
+.rp-kpi.good strong { color: var(--lc-best); }
+.rp-kpi.warn strong { color: var(--lc-low); }
+
+/* The OAC funnel: Requested -> Optimize -> Automate -> Consolidate -> Hire */
+.rp-funnel { display: grid; gap: 6px; }
+.rp-funnel-row { display: grid; grid-template-columns: 150px 1fr 70px; gap: 10px; align-items: center; font-size: 12.5px; }
+.rp-funnel-row b { font-weight: 700; color: var(--lc-ink); }
+.rp-funnel-row small { display: block; color: var(--lc-muted); font-size: 11px; font-weight: 500; }
+.rp-funnel-bar { height: 22px; border-radius: 6px; background: var(--lc-none-soft); position: relative; overflow: hidden; }
+.rp-funnel-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 6px; background: var(--tone, var(--lc-good)); }
+.rp-funnel-bar i.tentative { background: repeating-linear-gradient(45deg, var(--lc-best-soft), var(--lc-best-soft) 5px, #cdeedd 5px, #cdeedd 10px); }
+.rp-funnel-row .num { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; }
+.rp-funnel-row.req { --tone: #5b6b85; }
+.rp-funnel-row.opt { --tone: var(--lc-ai); }
+.rp-funnel-row.auto { --tone: var(--lc-good); }
+.rp-funnel-row.cons { --tone: var(--lc-best); }
+.rp-funnel-row.hire { --tone: var(--lc-poor); }
+.rp-funnel-foot { margin-top: 10px; font-size: 12px; color: var(--lc-muted); }
+.rp-funnel-foot b { color: var(--lc-best); }
+
+/* Chips */
+.rp-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;
+  background: var(--lc-none-soft); color: #4c5c74; white-space: nowrap; }
+.rp-chip.must { background: var(--lc-poor-soft); color: var(--lc-poor); }
+.rp-chip.ok { background: var(--lc-best-soft); color: var(--lc-best); }
+.rp-chip.warn { background: var(--lc-low-soft); color: var(--lc-low); }
+.rp-chip.ai { background: var(--lc-ai-soft); color: var(--lc-ai); }
+.rp-chip.info { background: var(--lc-good-soft); color: var(--lc-good); }
+.rp-chip.bad { background: var(--lc-poor-soft); color: var(--lc-poor); }
+.rp-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+
+.rp-status { text-transform: capitalize; }
+.rp-status.confirmed { background: var(--lc-best-soft); color: var(--lc-best); }
+.rp-status.nominated, .rp-status.released { background: var(--lc-low-soft); color: var(--lc-low); }
+.rp-status.declined, .rp-status.withdrawn { background: var(--lc-poor-soft); color: var(--lc-poor); }
+.rp-status.staffing { background: var(--lc-low-soft); color: var(--lc-low); }
+.rp-status.active { background: var(--lc-best-soft); color: var(--lc-best); }
+
+/* Demand lines and the skill rows editor */
+.rp-demand { border: 1px solid var(--lc-line); border-radius: 12px; padding: 14px; margin-bottom: 12px; background: #fbfcfe; }
+.rp-demand-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+.rp-demand-head h3 { margin: 0; font-size: 14.5px; }
+.rp-demand-head p { margin: 2px 0 0; font-size: 12px; color: var(--lc-muted); }
+.rp-fill { display: flex; gap: 3px; margin-top: 8px; }
+.rp-fill span { width: 18px; height: 8px; border-radius: 3px; background: var(--lc-line); }
+.rp-fill span.on { background: var(--lc-best); }
+.rp-fill span.tent { background: #f3c48c; }
+.rp-skillrows { display: grid; gap: 6px; }
+.rp-skillrow { display: grid; grid-template-columns: 1fr 110px 110px 28px; gap: 8px; align-items: center; }
+.rp-skillrow .check { font-size: 12px; }
+.rp-skillrow button { border: 0; background: none; color: var(--lc-muted); cursor: pointer; font-size: 16px; }
+.rp-caps { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px 12px; }
+.rp-caps label { display: grid; grid-template-columns: 1fr 70px; align-items: center; gap: 6px; font-weight: 600; }
+
+/* AI consult suggestions */
+.rp-ai-list { display: grid; gap: 6px; }
+.rp-ai-item { display: grid; grid-template-columns: 22px 1fr auto; gap: 8px; align-items: start; border: 1px solid var(--lc-line);
+  border-radius: 10px; padding: 8px 10px; background: #fff; font-size: 12.5px; }
+.rp-ai-item q { display: block; color: var(--lc-muted); font-size: 11.5px; margin-top: 2px; font-style: italic; }
+
+/* Match */
+.rp-cands { display: grid; gap: 10px; }
+.rp-cand { border: 1px solid var(--lc-line); border-radius: 12px; background: #fff; padding: 12px 14px; display: grid;
+  grid-template-columns: 1fr 280px; gap: 14px; }
+.rp-cand h3 { margin: 0; font-size: 14px; }
+.rp-cand .who small { color: var(--lc-muted); }
+.rp-score { font-size: 22px; font-weight: 800; color: var(--lc-ink); }
+.rp-factors { display: grid; gap: 4px; font-size: 11.5px; }
+.rp-factor { display: grid; grid-template-columns: 82px 1fr 36px; gap: 6px; align-items: center; }
+.rp-factor .bar { height: 6px; border-radius: 3px; background: var(--lc-none-soft); overflow: hidden; }
+.rp-factor .bar i { display: block; height: 100%; background: var(--lc-good); }
+.rp-factor .na { color: var(--lc-muted); font-style: italic; }
+.rp-cand table { font-size: 12px; margin-top: 8px; }
+.rp-cand table td, .rp-cand table th { padding: 4px 6px; }
+.rp-cat-head { display: flex; align-items: baseline; gap: 8px; margin: 16px 0 8px; }
+.rp-cat-head h2 { font-size: 15px; margin: 0; }
+.rp-nominate { display: grid; gap: 6px; margin-top: 8px; }
+.rp-nominate input { border: 1px solid var(--lc-line); border-radius: 8px; padding: 7px 9px; font-size: 12.5px; font-family: inherit; }
+
+/* Workload heatmap */
+.rp-heat { border-collapse: separate; border-spacing: 2px; font-size: 11.5px; }
+.rp-heat th { font-weight: 650; color: var(--lc-muted); font-size: 10.5px; padding: 2px 4px; white-space: nowrap; }
+.rp-heat td.cell { width: 40px; height: 26px; text-align: center; border-radius: 5px; font-variant-numeric: tabular-nums; font-weight: 700;
+  background: var(--lc-none-soft); color: #9aa6b8; }
+.rp-heat td.cell.l1 { background: #e3f4ec; color: #237553; }
+.rp-heat td.cell.l2 { background: #b9e5cf; color: #17583c; }
+.rp-heat td.cell.l3 { background: #7fcca6; color: #0e3f2a; }
+.rp-heat td.cell.over { background: var(--lc-poor-soft); color: var(--lc-poor); outline: 1px solid #f2b8bf; }
+.rp-heat td.cell.tent { background-image: repeating-linear-gradient(45deg, transparent, transparent 4px, rgba(255,255,255,.55) 4px, rgba(255,255,255,.55) 8px); }
+.rp-heat td.who { min-width: 190px; padding-right: 10px; }
+.rp-heat td.who small { display: block; color: var(--lc-muted); }
+.rp-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 11.5px; color: var(--lc-muted); margin-top: 8px; }
+.rp-legend i { display: inline-block; width: 14px; height: 10px; border-radius: 3px; vertical-align: middle; margin-right: 4px; }
+.rp-cap-form { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.rp-cap-form input[type=number] { width: 64px; border: 1px solid var(--lc-line); border-radius: 6px; padding: 4px 6px; font-size: 12px; }
+
+.rp-timeline { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 12px; max-height: 340px; overflow: auto; }
+.rp-timeline li { display: grid; grid-template-columns: 110px 1fr; gap: 8px; border-bottom: 1px dashed var(--lc-line); padding-bottom: 5px; }
+.rp-timeline time { color: var(--lc-muted); font-variant-numeric: tabular-nums; }
+
+.rp-steps { display: flex; flex-wrap: wrap; gap: 6px; font-size: 11.5px; color: var(--lc-muted); margin: 6px 0 0; }
+.rp-steps span::after { content: "→"; margin-left: 6px; color: #b8c2d2; }
+.rp-steps span:last-child::after { content: ""; }
+
+@media (max-width: 900px) {
+  .rp-cand { grid-template-columns: 1fr; }
+  .rp-skillrow { grid-template-columns: 1fr 90px 90px 24px; }
+  .rp-funnel-row { grid-template-columns: 110px 1fr 56px; }
+}

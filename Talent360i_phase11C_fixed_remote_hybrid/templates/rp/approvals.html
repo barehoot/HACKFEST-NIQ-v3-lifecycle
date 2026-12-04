@@ -1,0 +1,32 @@
+{% extends 'base.html' %}{% block title %}Release requests{% endblock %}{% block breadcrumb %}Resource planning / Release requests{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">CAPABILITY RESOURCE PLANNING</p><h1>Release requests</h1>
+  <p>A project wants part of someone's time. Release it and the assignment is confirmed (or, on projects that ask for it, the employee is asked to accept). Decline with a reason and the project owner sees it. Their gap courses are booked when the assignment is confirmed.</p></div>
+  <a class="btn-ghost" href="/rp/workload">Team workload →</a></div>
+{% if notice %}<div class="flash ok" role="status">{{ notice }}</div>{% endif %}
+{% if error %}<div class="flash err" role="alert">{{ error }}</div>{% endif %}
+
+{% for a in pending %}
+<section class="lc-section lc-card">
+  <div class="lc-card-head"><div><h2>{{ a.person_name }} → {{ a.project_name }}</h2>
+    <p>{{ a.demand_title }} at <b>{{ a.allocation_pct }}%</b> · {{ a.start_date }} → {{ a.end_date }}{% if a.client %} · {{ a.client }}{% endif %} · nominated by {{ a.nominated_by_name }}</p></div>
+    <span class="rp-chip{{ ' bad' if a.kind == 'urgent' else ' info' }}">{{ a.kind|title }}</span></div>
+  <div class="rp-chips" style="margin-bottom:10px">
+    {% if a.match.score is defined %}<span class="rp-chip info">Match {{ a.match.score }} · {{ a.match.category }}</span>{% endif %}
+    {% if a.match.upskill_weeks %}<span class="rp-chip warn">~{{ a.match.upskill_weeks }} weeks upskilling</span>{% endif %}
+    <span class="rp-chip{{ ' bad' if a.capacity.free < a.allocation_pct else ' ok' }}">Releasable {{ a.capacity.releasable }}% · {{ a.capacity.free }}% free in these dates</span>
+    {% if a.capacity.oac_pool %}<span class="rp-chip ai">OAC pool</span>{% endif %}
+  </div>
+  {% if a.note %}<p class="lc-sub">“{{ a.note }}”</p>{% endif %}
+  {% if a.capacity.free < a.allocation_pct %}<p class="lc-sub" style="color:var(--lc-poor)">Releasing this takes them past their releasable share. Raise it on <a class="text-link" href="/rp/workload">Team workload</a> first, or decline.</p>{% endif %}
+  <form method="post" action="/rp/assignments/{{ a.assignment_id }}/release" class="lc-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Note (required to decline)<input name="note" maxlength="600" placeholder="e.g. Released; quarter-end close is covered by …"></label>
+    <div class="actions"><button class="button primary" type="submit" name="decision" value="release">Release {{ a.allocation_pct }}%{{ ' (employee then accepts)' if a.approval_mode == 'accept' }}</button>
+      <button class="button secondary" type="submit" name="decision" value="decline">Decline</button></div>
+  </form>
+</section>
+{% else %}
+<div class="lc-empty">Nothing waiting. When a project nominates one of your people, it shows here and in your notifications.</div>
+{% endfor %}
+{% endblock %}

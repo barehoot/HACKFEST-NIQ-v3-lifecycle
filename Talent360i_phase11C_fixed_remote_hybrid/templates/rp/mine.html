@@ -1,0 +1,55 @@
+{% extends 'base.html' %}{% block title %}My projects{% endblock %}{% block breadcrumb %}My projects{% endblock %}
+{% block content %}
+{% set live = mine|selectattr('status', 'in', ['nominated', 'released', 'confirmed'])|list %}
+<div class="page-heading"><div><p class="eyebrow">MY WORKLOAD</p><h1>My projects</h1>
+  <p>The projects you're part of, your share of time on each, and the dates. Your line manager decides how much of your time can go to projects; if something doesn't work for you, raise a concern and the project owner and your manager see it.</p></div></div>
+{% if notice %}<div class="flash ok" role="status">{{ notice }}</div>{% endif %}
+{% if error %}<div class="flash err" role="alert">{{ error }}</div>{% endif %}
+
+{% if current_user.role == 'employee' %}
+<div class="rp-kpis">
+  <div class="rp-kpi"><span>Projects now</span><strong>{{ live|selectattr('status', 'equalto', 'confirmed')|selectattr('start_date', 'le', today)|selectattr('end_date', 'ge', today)|list|length }}</strong><small>confirmed and running today</small></div>
+  <div class="rp-kpi{{ ' warn' if cap.over }}"><span>Time on projects today</span><strong>{{ cap.confirmed }}%</strong><small>of {{ cap.releasable }}% your manager can release{{ ' · ' ~ cap.tentative ~ '% pending' if cap.tentative }}</small></div>
+  <div class="rp-kpi{{ ' warn' if live|selectattr('status', 'equalto', 'released')|list }}"><span>Waiting on you</span><strong>{{ live|selectattr('status', 'equalto', 'released')|list|length }}</strong><small>to accept</small></div>
+  {% if cap.oac_pool %}<div class="rp-kpi"><span>OAC pool</span><strong style="font-size:15px">Member</strong><small>you may be asked across verticals</small></div>{% endif %}
+</div>
+{% endif %}
+
+<section class="lc-section lc-card">
+  <div class="lc-card-head"><div><h2>Assignments</h2></div></div>
+  {% for a in mine %}
+  <div class="rp-demand">
+    <div class="rp-demand-head"><div><h3>{{ a.project_name }} · {{ a.demand_title }}</h3>
+      <p>{{ a.allocation_pct }}% of your time · {{ a.start_date }} → {{ a.end_date }}{% if a.client %} · {{ a.client }}{% endif %}
+        {% if a.status == 'confirmed' %}{% if a.start_date > today %} · starts in the future{% elif a.end_date < today %} · finished{% else %} · running now{% endif %}{% endif %}</p></div>
+      <span class="rp-chip rp-status {{ a.status }}">{{ {'nominated': 'waiting on your manager', 'released': 'waiting on you', 'confirmed': 'confirmed', 'declined': 'not released', 'withdrawn': 'withdrawn'}.get(a.status, a.status) }}</span></div>
+    {% if a.upskill_booked %}<p class="lc-sub" style="margin:8px 0 0">{{ a.upskill_booked }} course{{ 's' if a.upskill_booked != 1 }} booked to close the skill gap for this role: see <a class="text-link" href="/employee/calendar">My Calendar</a>.</p>{% endif %}
+    {% if a.concern %}<p class="lc-sub" style="margin:8px 0 0"><span class="rp-chip warn">Your concern</span> {{ a.concern }}</p>{% endif %}
+    {% if a.status == 'released' %}
+    <form method="post" action="/rp/assignments/{{ a.assignment_id }}/respond" class="lc-form" style="margin-top:10px">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label>Note (required for a concern)<input name="note" maxlength="600" placeholder="e.g. Happy to join; or: the dates clash with my exam week"></label>
+      <div class="actions"><button class="button primary" type="submit" name="decision" value="accept">Accept</button><button class="button secondary" type="submit" name="decision" value="concern">Raise a concern</button></div>
+    </form>
+    {% elif a.status in ('nominated', 'confirmed') and a.end_date >= today %}
+    <details class="lc-disclosure" style="margin-top:10px"><summary>Raise a concern</summary>
+      <form method="post" action="/rp/assignments/{{ a.assignment_id }}/respond" class="lc-form" style="padding:10px 14px">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="decision" value="concern">
+        <label>What's the concern?<input name="note" maxlength="600" required minlength="5"></label>
+        <div class="actions"><button class="button secondary" type="submit">Send to the project owner and my manager</button></div>
+      </form></details>
+    {% endif %}
+  </div>
+  {% else %}<div class="lc-empty">You're not on any project yet.</div>{% endfor %}
+</section>
+
+{% if team %}
+<section class="lc-section lc-card">
+  <div class="lc-card-head"><div><h2>Projects I run or advise</h2><p>You're the project manager or SME.</p></div></div>
+  <div class="table-wrap"><table><thead><tr><th>Project</th><th>My role</th><th>Dates</th><th>Status</th><th></th></tr></thead><tbody>
+  {% for p in team %}<tr><td><b>{{ p.name }}</b>{% if p.client %}<br><small>{{ p.client }}</small>{% endif %}</td><td>{{ p.team_role }}</td><td><small>{{ p.start_date }} → {{ p.end_date }}</small></td>
+    <td><span class="rp-chip rp-status {{ p.status }}">{{ p.status }}</span></td><td><a class="button secondary" href="/rp/projects/{{ p.project_id }}">Open</a></td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% endif %}
+{% endblock %}

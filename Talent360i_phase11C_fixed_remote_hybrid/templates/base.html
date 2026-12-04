@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="{{ url_for('static', path='css/tni.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', path='css/lifecycle.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', path='css/workspace.css') }}">
+  {% if request.url.path.startswith('/rp') %}<link rel="stylesheet" href="{{ url_for('static', path='css/rp.css') }}">{% endif %}
   <script src="{{ url_for('static', path='js/workspace-sidebar.js') }}"></script>
   {# Exam mode: on a proctored test page (skill test, simulation, Tier 1, Tier 2 interview) only the test is on
      screen: no sidebar, menus, search, notifications or assistant. #}

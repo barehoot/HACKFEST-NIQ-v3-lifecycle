@@ -1,0 +1,58 @@
+{% extends 'base.html' %}{% block title %}Find people · {{ data.demand.title }}{% endblock %}{% block breadcrumb %}Resource planning / {{ data.project.name }} / Find people{% endblock %}
+{% block content %}{% set d = data.demand %}{% set p = data.project %}
+<div class="page-heading"><div><p class="eyebrow">RESOURCE PLANNER · {{ p.name }}</p><h1>{{ d.title }}</h1>
+  <p>{{ d.people }} × {{ d.allocation_pct }}% · {{ d.start_date }} → {{ d.end_date }}. Ranked by rules, every factor shown: verified skill fit {{ (data.weights.skills * 100)|int }}%, capabilities {{ (data.weights.capabilities * 100)|int }}%, free capacity {{ (data.weights.capacity * 100)|int }}%, performance {{ (data.weights.performance * 100)|int }}%, plus the OAC pool and own department. Skills count only when assessed or certified; CV claims are shown, never counted.</p>
+  <div class="rp-chips">{% for s in d.skills %}<span class="rp-chip{{ ' must' if s.must }}">{{ s.skill }} · L{{ s.min_level }}+{{ ' · must' if s.must }}</span>{% endfor %}
+    {% for c in d.caps %}<span class="rp-chip ai">{{ c.comp_id }} {{ comp_names.get(c.comp_id, '') }} ≥ {{ c.min_score }}</span>{% endfor %}</div></div>
+  <a class="btn-ghost" href="/rp/projects/{{ p.project_id }}#demand">← {{ p.name }}</a></div>
+{% if notice %}<div class="flash ok" role="status">{{ notice }}</div>{% endif %}
+{% if error %}<div class="flash err" role="alert">{{ error }}</div>{% endif %}
+
+<div class="rp-kpis">
+  <div class="rp-kpi good"><span>Ready now</span><strong>{{ data.counts['Ready now'] }}</strong><small>every skill at level, time free</small></div>
+  <div class="rp-kpi"><span>Ready with upskilling</span><strong>{{ data.counts['Ready with upskilling'] }}</strong><small>gaps closable in ≤ 12 weeks; courses booked on confirm</small></div>
+  <div class="rp-kpi warn"><span>Short on capacity</span><strong>{{ data.counts['Short on capacity'] }}</strong><small>a fit, but their manager must release more time</small></div>
+  <div class="rp-kpi"><span>Mode</span><strong style="font-size:14px">{{ 'Leader assigns' if p.approval_mode == 'direct' else 'Manager releases' if p.approval_mode == 'release' else 'Manager + employee' }}</strong><small>{{ 'confirmed at once' if p.approval_mode == 'direct' else 'their line manager is asked' }}</small></div>
+</div>
+
+{% macro card(c, d, p, nominate=True) %}
+<article class="rp-cand">
+  <div>
+    <div class="who"><h3>{{ c.name }} {% if c.capacity.oac_pool %}<span class="rp-chip ai">OAC pool</span>{% endif %}{% for b in c.bonus if b != 'OAC pool' %} <span class="rp-chip info">{{ b }}</span>{% endfor %}</h3>
+      <small>{{ c.job_title or '' }}{% if c.band %} · {{ c.band }}{% endif %} · free {{ c.capacity.free }}% of {{ c.capacity.releasable }}% releasable{% if c.capacity.confirmed or c.capacity.tentative %} ({{ c.capacity.confirmed }}% confirmed{{ ', ' ~ c.capacity.tentative ~ '% pending' if c.capacity.tentative }} elsewhere){% endif %}</small></div>
+    <table><thead><tr><th>Skill</th><th>Need</th><th>Verified</th><th>Gap</th></tr></thead><tbody>
+    {% for s in c.skills %}<tr><td>{{ s.skill }}{% if s.must %} <span class="rp-chip must">must</span>{% endif %}</td><td>L{{ s.need }}</td>
+      <td>{% if s.level %}<b>L{{ s.level }}</b> <small>{{ 'certified' if s.validated else 'assessed' }}</small>{% else %}<small>—</small>{% endif %}{% if s.cv_level and not s.level %} <span class="rp-chip" title="Claimed on the CV: shown, not counted">CV says L{{ s.cv_level }}</span>{% endif %}</td>
+      <td>{% if s.gap %}<span class="rp-chip warn">−{{ s.gap }}</span>{% if s.course %} <small title="{{ s.course.course_title }}">{{ s.course.short_title or s.course.course_title }}</small>{% endif %}{% else %}<span class="rp-chip ok">✓</span>{% endif %}</td></tr>{% endfor %}
+    {% for cp in c.caps %}<tr><td>{{ cp.comp_id }} {{ comp_names.get(cp.comp_id, '') }}</td><td>≥ {{ cp.need }}</td><td>{{ cp.score if cp.score is not none else '—' }}</td><td>{% if cp.met %}<span class="rp-chip ok">✓</span>{% else %}<span class="rp-chip warn">not yet</span>{% endif %}</td></tr>{% endfor %}
+    </tbody></table>
+    {% if c.upskill_weeks %}<p class="lc-sub" style="margin:6px 0 0">Upskilling estimate: about {{ c.upskill_weeks }} weeks.{% if c.missing_must %} Must-have gaps: {{ c.missing_must|join(', ') }}.{% endif %}</p>{% endif %}
+  </div>
+  <div>
+    <div class="rp-score">{{ c.score }}<small style="font-size:12px;color:var(--lc-muted)"> / 100</small></div>
+    <div class="rp-factors">{% for key, label in [('skills', 'Skills'), ('capabilities', 'Capabilities'), ('capacity', 'Capacity'), ('performance', 'Performance')] %}
+      <div class="rp-factor"><span>{{ label }}</span>{% if c.factors[key] is not none %}<span class="bar"><i style="width: {{ c.factors[key] }}%"></i></span><span>{{ c.factors[key] }}</span>{% else %}<span class="na">{{ 'not required' if key == 'capabilities' else 'outside your scope' }}</span><span></span>{% endif %}</div>{% endfor %}</div>
+    {% if nominate %}
+    <form method="post" action="/rp/demand/{{ d.demand_id }}/nominate" class="rp-nominate">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="user_id" value="{{ c.user_id }}">
+      <input name="note" maxlength="600" placeholder="Note for their manager (optional)">
+      <button class="button {{ 'primary' if c.category in ('Ready now', 'Ready with upskilling') else 'secondary' }}" type="submit"{{ ' disabled title="No free capacity: ask their manager to release more time"' if c.capacity.free < d.allocation_pct }}>{{ 'Assign' if p.approval_mode == 'direct' else 'Nominate' }}</button>
+    </form>{% endif %}
+  </div>
+</article>
+{% endmacro %}
+
+{% for cat, open in [('Ready now', True), ('Ready with upskilling', True), ('Short on capacity', False), ('Not a fit', False)] %}
+{% set group = data.candidates|selectattr('category', 'equalto', cat)|list %}
+{% if group %}
+{% if open %}
+<div class="rp-cat-head"><h2>{{ cat }}</h2><small>{{ group|length }}{{ ' shown' if group|length < data.counts[cat] }}</small></div>
+<div class="rp-cands">{% for c in group %}{{ card(c, d, p) }}{% endfor %}</div>
+{% else %}
+<details class="lc-disclosure lc-section" style="margin-top:14px"><summary>{{ cat }} ({{ group|length }})</summary>
+  <div class="rp-cands" style="padding:10px">{% for c in group %}{{ card(c, d, p) }}{% endfor %}</div></details>
+{% endif %}
+{% endif %}
+{% else %}{% endfor %}
+{% if not data.candidates %}<div class="lc-empty">Nobody else to rank: everyone is already on this role, or there are no employees yet.</div>{% endif %}
+{% endblock %}

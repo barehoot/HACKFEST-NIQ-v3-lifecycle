@@ -10,6 +10,14 @@
     capability pages sit with the skill pages; there is no separate "Capability" section. -#}
 {% set path = request.url.path %}
 {% set my_cap_active = path.startswith(('/cap/my', '/cap/cycles/')) and not path.endswith('/confirm') %}
+{#- Capability Resource Planning (projects, the OAC funnel, workload, releases). -#}
+{% macro rp_links(path, owner=False, releases=False, mine=False) -%}
+  {% set rp_projects_active = path == '/rp' or path.startswith(('/rp/projects', '/rp/demand')) %}
+  {% if owner %}<a href="/rp" class="{{ 'active' if rp_projects_active else '' }}">{{ icon('bolt') }}<span class="sidebar-link-label">Projects &amp; OAC</span></a>{% endif %}
+  <a href="/rp/workload" class="{{ 'active' if path == '/rp/workload' else '' }}">{{ icon('grid') }}<span class="sidebar-link-label">{{ 'Workload & Bench' if owner else 'Team Workload' }}</span></a>
+  {% if releases %}<a href="/rp/approvals" class="{{ 'active' if path == '/rp/approvals' else '' }}">{{ icon('check') }}<span class="sidebar-link-label">Release Requests</span></a>{% endif %}
+  {% if mine %}<a href="/rp/mine" class="{{ 'active' if path == '/rp/mine' or (not owner and rp_projects_active) else '' }}">{{ icon('target') }}<span class="sidebar-link-label">My Projects</span></a>{% endif %}
+{%- endmacro %}
 
 <nav class="finance-nav" aria-label="Main navigation">
   {% if current_user.role == 'employee' %}
@@ -17,6 +25,7 @@
       <a href="/employee/dashboard" class="{{ 'active' if path == '/employee/dashboard' else '' }}">{{ icon('home') }}<span class="sidebar-link-label">Dashboard</span></a>
       <a href="/employee/performance" class="{{ 'active' if path == '/employee/performance' else '' }}">{{ icon('activity') }}<span class="sidebar-link-label">My Performance</span></a>
       <a href="/employee/career" class="{{ 'active' if path.startswith(('/employee/career', '/jobs/')) else '' }}">{{ icon('transfer') }}<span class="sidebar-link-label">Career &amp; Mobility</span></a>
+      <a href="/rp/mine" class="{{ 'active' if path == '/rp/mine' else '' }}">{{ icon('target') }}<span class="sidebar-link-label">My Projects</span></a>
     {% endcall %}
     {% call group("employee-nav-2", "Skills & capabilities") %}
       <a href="/employee/skills" class="{{ 'active' if path == '/employee/skills' else '' }}">{{ icon('layers') }}<span class="sidebar-link-label">My Skills &amp; Capabilities</span></a>
@@ -32,6 +41,7 @@
   {% elif current_user.role == 'sme' %}
     {% call group("sme-nav-1", "Workspace") %}
       <a href="/sme/dashboard" class="{{ 'active' if path == '/sme/dashboard' else '' }}">{{ icon('home') }}<span class="sidebar-link-label">Dashboard</span></a>
+      <a href="/rp/mine" class="{{ 'active' if path == '/rp/mine' or path.startswith('/rp/projects') else '' }}">{{ icon('target') }}<span class="sidebar-link-label">My Projects</span></a>
     {% endcall %}
     {% call group("sme-nav-2", "Question authoring") %}
       <a href="/sme/generate" class="{{ 'active' if path == '/sme/generate' else '' }}">{{ icon('generate') }}<span class="sidebar-link-label">AI Generation</span></a>
@@ -88,7 +98,9 @@
       <a href="/manager/promotions" class="{{ 'active' if path.startswith('/manager/promotions') else '' }}">{{ icon('trend') }}<span class="sidebar-link-label">Promotion Readiness</span></a>
       <a href="/talent" class="{{ 'active' if path.startswith(('/talent', '/jobs/')) else '' }}">{{ icon('transfer') }}<span class="sidebar-link-label">Talent Pool</span></a>
     {% endcall %}
+    {% call group("manager-nav-5", "Resource planning") %}{{ rp_links(path, releases=True, mine=True) }}{% endcall %}
   {% elif current_user.role == 'leader' %}
+    {% call group("leader-nav-0", "Resource planning") %}{{ rp_links(path, owner=True) }}{% endcall %}
     {% call group("leader-nav-1", "Executive overview") %}
       <a href="/leader/dashboard" class="{{ 'active' if path == '/leader/dashboard' else '' }}">{{ icon('home') }}<span class="sidebar-link-label">Overview</span></a>
       <a href="/leader/performance" class="{{ 'active' if path == '/leader/performance' else '' }}">{{ icon('activity') }}<span class="sidebar-link-label">Performance</span></a>
@@ -134,6 +146,7 @@
       <a href="/cap/cycles" class="{{ 'active' if path == '/cap/cycles' else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Assessments</span></a>
       <a href="/cap/my" class="{{ 'active' if my_cap_active else '' }}">{{ icon('target') }}<span class="sidebar-link-label">My Assessments</span></a>
     {% endcall %}
+    {% call group("hr-nav-rp", "Resource planning") %}{{ rp_links(path, owner=True, releases=True) }}{% endcall %}
     {% call group("hr-nav-3", "Organisation design") %}
       <a href="/org/onboard" class="{{ 'active' if path.startswith('/org/onboard') else '' }}">{{ icon('plus') }}<span class="sidebar-link-label">Onboard a Job Profile</span></a>
       <a href="/org/job-profiles" class="{{ 'active' if path.startswith('/org/job-profiles') else '' }}">{{ icon('file') }}<span class="sidebar-link-label">Job Profiles &amp; Verticals</span></a>
@@ -156,6 +169,7 @@
       <a href="/talent" class="{{ 'active' if path.startswith(('/talent', '/jobs/')) else '' }}">{{ icon('transfer') }}<span class="sidebar-link-label">Talent Pool</span></a>
       <a href="/org/jobs" class="{{ 'active' if path.startswith('/org/jobs') else '' }}">{{ icon('clipboard') }}<span class="sidebar-link-label">Internal Jobs</span></a>
     {% endcall %}
+    {% call group("admin-nav-rp", "Resource planning") %}{{ rp_links(path, owner=True, releases=True) }}{% endcall %}
     {% call group("admin-nav-3", "Skills & capabilities") %}
       <a href="/org/skills" class="{{ 'active' if path.startswith('/org/skills') else '' }}">{{ icon('layers') }}<span class="sidebar-link-label">Skill Catalogue</span></a>
       <a href="/cap/framework" class="{{ 'active' if path == '/cap/framework' else '' }}">{{ icon('framework') }}<span class="sidebar-link-label">Capability Framework</span></a>

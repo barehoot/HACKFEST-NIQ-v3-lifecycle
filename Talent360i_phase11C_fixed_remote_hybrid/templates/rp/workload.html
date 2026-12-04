@@ -1,0 +1,27 @@
+{% extends 'base.html' %}{% block title %}Workload &amp; capacity{% endblock %}{% block breadcrumb %}Resource planning / Workload{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">CAPABILITY RESOURCE PLANNING</p><h1>{{ 'Team workload' if current_user.role == 'manager' else 'Workload &amp; bench'|safe }}</h1>
+  <p>Project allocation per person per week, against the share of their time their line manager has made releasable (default {{ default_pct }}%; OAC pool members 100%). Set it here: the Resource Planner never nominates beyond it.</p></div>
+  <div class="rp-chips">{% for w in (8, 12, 26) %}<a class="{{ 'button secondary' if weeks == w else 'btn-ghost' }}" href="?weeks={{ w }}">{{ w }} weeks</a>{% endfor %}</div></div>
+{% if notice %}<div class="flash ok" role="status">{{ notice }}</div>{% endif %}
+{% if error %}<div class="flash err" role="alert">{{ error }}</div>{% endif %}
+
+<section class="lc-section lc-card">
+  {% if data.rows %}
+  <div class="table-wrap"><table class="rp-heat"><thead><tr><th style="text-align:left">Person</th>{% for w in data.weeks %}<th title="Week of {{ w }}">{{ w[5:] }}</th>{% endfor %}<th style="text-align:left">Releasable time</th></tr></thead><tbody>
+  {% for r in data.rows %}<tr>
+    <td class="who"><b>{{ r.name }}</b>{% if r.capacity.oac_pool %} <span class="rp-chip ai">OAC</span>{% endif %}<small>{{ r.job_title or '' }}{% if r.projects %} · {{ r.projects|join(', ') }}{% endif %}</small></td>
+    {% for c in r.cells %}{% set lvl = '' if not c.total else 'l1' if c.total <= 25 else 'l2' if c.total <= 60 else 'l3' %}
+    <td class="cell {{ lvl }}{{ ' over' if c.over }}{{ ' tent' if c.tentative }}" title="{{ c.confirmed }}% confirmed{{ ', ' ~ c.tentative ~ '% pending' if c.tentative }} of {{ r.capacity.releasable }}% releasable">{{ c.total or '' }}</td>{% endfor %}
+    <td><form method="post" action="/rp/capacity" class="rp-cap-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="user_id" value="{{ r.user_id }}">
+      <input type="number" name="releasable_pct" min="0" max="100" step="5" value="{{ r.capacity.releasable }}" aria-label="Releasable % for {{ r.name }}">%
+      <label class="check" style="font-size:11.5px"><input type="checkbox" name="oac_pool" value="1"{{ ' checked' if r.capacity.oac_pool }}> OAC pool</label>
+      <button class="btn-ghost" type="submit">Save</button>{% if not r.capacity.set %}<small style="color:var(--lc-muted)">default</small>{% endif %}
+    </form></td></tr>{% endfor %}
+  </tbody></table></div>
+  <div class="rp-legend"><span><i style="background:#e3f4ec"></i>≤ 25%</span><span><i style="background:#b9e5cf"></i>≤ 60%</span><span><i style="background:#7fcca6"></i>&gt; 60%</span>
+    <span><i style="background:var(--lc-poor-soft);outline:1px solid #f2b8bf"></i>over their releasable share</span><span><i style="background:repeating-linear-gradient(45deg,#b9e5cf,#b9e5cf 3px,#fff 3px,#fff 6px)"></i>includes pending nominations</span></div>
+  {% else %}<div class="lc-empty">No people in your scope.</div>{% endif %}
+</section>
+{% endblock %}

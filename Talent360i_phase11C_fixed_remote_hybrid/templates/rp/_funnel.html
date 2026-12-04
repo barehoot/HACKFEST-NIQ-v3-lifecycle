@@ -1,0 +1,15 @@
+{# The OAC funnel (white paper Figure 1): Requested -> Optimize -> Automate -> Consolidate -> Hire. Needs `f`. #}
+{% macro bar(top, cls, label, sub, value, extra=0) -%}
+<div class="rp-funnel-row {{ cls }}"><div><b>{{ label }}</b><small>{{ sub }}</small></div>
+  <div class="rp-funnel-bar">{% if extra %}<i class="tentative" style="width: {{ [100, 100 * (value + extra) / top]|min|round(1) }}%"></i>{% endif %}<i style="width: {{ [100, 100 * value / top]|min|round(1) }}%"></i></div>
+  <div class="num">{{ '%g'|format(value) }} FTE</div></div>
+{%- endmacro %}
+{% set top = [f.requested, f.after_optimize, f.after_automate, f.consolidated + f.tentative, 0.01]|max %}
+<div class="rp-funnel" role="img" aria-label="OAC funnel: requested {{ f.requested }} FTE, after optimize {{ f.after_optimize }}, after automate {{ f.after_automate }}, consolidated {{ f.consolidated }}, to hire {{ f.hire }}">
+  {{ bar(top, 'req', 'Requested', 'the demand as raised', f.requested) }}
+  {{ bar(top, 'opt', 'Optimize', f.optimize_note or 'process / scope trimmed', f.after_optimize) }}
+  {{ bar(top, 'auto', 'Automate', f.automate_note or 'work taken by automation', f.after_automate) }}
+  {{ bar(top, 'cons', 'Consolidate', 'confirmed internal people' ~ (' (+' ~ ('%g'|format(f.tentative)) ~ ' pending)' if f.tentative else ''), f.consolidated, f.tentative) }}
+  {{ bar(top, 'hire', 'Hire', 'last resort: what remains', f.hire) }}
+</div>
+<p class="rp-funnel-foot">{% if f.hires_avoided %}<b>{{ f.hires_avoided }} hire{{ 's' if f.hires_avoided != 1 }} avoided</b> · about <b>US${{ '{:,}'.format(f.avoided_cost) }}</b> in hiring cost{% else %}No hires avoided yet{% endif %} · net capacity gained {{ '%g'|format(f.net_gained) }} FTE.</p>
